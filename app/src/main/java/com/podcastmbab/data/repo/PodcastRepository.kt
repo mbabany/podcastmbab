@@ -26,6 +26,7 @@ class PodcastRepository(
     fun observeLatest() = episodes.observeLatest()
     fun observeInProgress() = episodes.observeInProgress()
     fun observeEpisode(id: Long) = episodes.observeWithPodcast(id)
+    fun observeDownloads() = episodes.observeDownloads()
 
     suspend fun fetchFeed(feedUrl: String): Pair<ParsedFeed, String> = withContext(Dispatchers.IO) {
         val (xml, finalUrl) = Http.getText(feedUrl)

@@ -51,6 +51,15 @@ interface EpisodeDao {
     @Query("SELECT * FROM episode WHERE positionMs > 0 AND completed = 0 ORDER BY lastPlayedAt DESC")
     fun observeInProgress(): Flow<List<EpisodeWithPodcast>>
 
+    /** Spec 04 — onglet Téléchargements : tout ce qui n'est pas à l'état NONE. */
+    @Transaction
+    @Query(
+        """SELECT * FROM episode WHERE downloadState != 'NONE'
+           ORDER BY CASE downloadState WHEN 'RUNNING' THEN 0 WHEN 'QUEUED' THEN 1 WHEN 'FAILED' THEN 2 ELSE 3 END,
+           pubDate DESC"""
+    )
+    fun observeDownloads(): Flow<List<EpisodeWithPodcast>>
+
     @Transaction
     @Query("SELECT * FROM episode WHERE id = :id")
     fun observeWithPodcast(id: Long): Flow<EpisodeWithPodcast?>

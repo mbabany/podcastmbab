@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.DownloadForOffline
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
@@ -33,6 +34,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.podcastmbab.AppContainer
 import com.podcastmbab.player.PlayerEvent
+import com.podcastmbab.ui.downloads.DownloadsScreen
 import com.podcastmbab.ui.episode.EpisodeScreen
 import com.podcastmbab.ui.library.InboxScreen
 import com.podcastmbab.ui.library.LibraryScreen
@@ -50,6 +52,7 @@ object Routes {
     const val LIBRARY = "library"
     const val INBOX = "inbox"
     const val SEARCH = "search"
+    const val DOWNLOADS = "downloads"
     const val SETTINGS = "settings"
     const val PLAYER = "player"
     fun podcast(id: Long) = "podcast/$id"
@@ -64,6 +67,7 @@ private data class Tab(val route: String, val label: String, val icon: ImageVect
 private val tabs = listOf(
     Tab(Routes.LIBRARY, "Bibliothèque", Icons.Filled.GridView),
     Tab(Routes.INBOX, "Nouveautés", Icons.AutoMirrored.Filled.List),
+    Tab(Routes.DOWNLOADS, "Téléchargés", Icons.Filled.DownloadForOffline),
     Tab(Routes.SEARCH, "Recherche", Icons.Filled.Search),
     Tab(Routes.SETTINGS, "Réglages", Icons.Filled.Settings),
 )
@@ -111,7 +115,7 @@ fun PodcastMbabRoot(container: AppContainer) {
                                 }
                             },
                             icon = { Icon(tab.icon, null) },
-                            label = { Text(tab.label) },
+                            label = { Text(tab.label, maxLines = 1) },
                         )
                     }
                 }
@@ -124,6 +128,9 @@ fun PodcastMbabRoot(container: AppContainer) {
             }
             composable(Routes.INBOX) {
                 InboxScreen(container, playerState, onOpenEpisode = { nav.navigate(Routes.episode(it)) })
+            }
+            composable(Routes.DOWNLOADS) {
+                DownloadsScreen(container, playerState, onOpenEpisode = { nav.navigate(Routes.episode(it)) })
             }
             composable(Routes.SEARCH) {
                 SearchScreen(container, onPreview = { feed, art -> nav.navigate(Routes.preview(feed, art)) }, onOpenPodcast = { nav.navigate(Routes.podcast(it)) })
