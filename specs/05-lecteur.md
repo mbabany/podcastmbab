@@ -14,7 +14,8 @@ Lecture fiable en arrière-plan, reprise exacte, contrôles rapides, vitesse et 
 - **Reprise** : `PositionSaver` écrit `positionMs` toutes les 5 s pendant la lecture, et immédiatement à pause / stop / changement d'épisode / `onTaskRemoved`. Au chargement, `seekTo(positionMs)`.
   - Option « reculer de 3 s à la reprise » si pause > 5 min (contexte).
   - Si `positionMs ≥ durée − 30 s` → épisode marqué terminé, prochain lancement repart à 0.
-- **Avance / recul** : `seekForward(X)` / `seekBack(Y)` ; X ∈ {5,10,15,30,45,60,90}, Y idem ; défaut X=30, Y=15. Exposés comme `CommandButton` custom dans la notification ; boutons média « suivant/précédent » des écouteurs mappés sur avance/recul (réglable).
+- **Avance / recul** : `seekForward(X)` / `seekBack(Y)` ; X ∈ {5,10,15,30,45,60,90}, Y idem ; défaut X=30, Y=15.
+- **Mini-lecteur système** (notification, écran de verrouillage, réglages rapides) : boutons −Y s / ▶︎❚❚ / +X s. Ce sont des commandes de session personnalisées ; « précédent / suivant » ne sont pas proposés au système, si bien qu'Android 13+ place −Y/+X dans ces emplacements. Icônes et libellés suivent les réglages X/Y ; boutons média « suivant/précédent » des écouteurs mappés sur avance/recul (réglable).
 - **Vitesse** : 0,5× à 3,0× pas 0,1, `PlaybackParameters(speed, pitch=1)`. Priorité : override podcast > défaut global. Le temps restant affiché tient compte de la vitesse.
 - **Volume** : de −15 dB à +15 dB, global ou surchargé par podcast (`volumeDbOverride`). Au-dessus de 0 : `LoudnessEnhancer(audioSessionId)` (gain en mB), ré-attaché si `audioSessionId` change. En dessous de 0 : atténuation via `Player.volume = 10^(dB/20)`. La fenêtre Volume du lecteur propose « Seulement pour ce podcast ». Option « Normaliser les voix » via `DynamicsProcessing` (API ≥ 28) : compresseur + limiteur.
 - **Mini-lecteur** : persistant en bas des écrans, pochette + titre + play/pause ; tap → lecteur plein écran.
@@ -44,3 +45,4 @@ Lecture fiable en arrière-plan, reprise exacte, contrôles rapides, vitesse et 
 - **AC5** Le volume (négatif ou positif) s'applique immédiatement ; la valeur par podcast prime sur la valeur globale et suit l'épisode suivant.
 - **AC6** La lecture continue écran éteint ; contrôles disponibles dans la notification et sur l'écran de verrouillage.
 - **AC7** Débrancher le casque met en pause.
+- **AC8** Le mini-lecteur Android (notification / écran de verrouillage) affiche reculer de Y s, lecture/pause et avancer de X s, et ces boutons déplacent la lecture de Y / X secondes.

@@ -20,7 +20,7 @@
 ## Onglet « Téléchargés »
 Accessible depuis la barre du bas. Il liste tous les épisodes dont l'état n'est pas `NONE`.
 - **En cours** : d'abord les téléchargements en cours (barre de progression et %), puis ceux en attente (« réseau ou Wi-Fi requis »), puis les échecs (bouton Réessayer). Chaque ligne a un bouton Annuler.
-- **Téléchargés** : triés par date de publication. Chaque ligne affiche la taille du fichier, la durée et l'état d'écoute (restant ou écouté), avec un bouton Lire et un bouton Supprimer le fichier.
+- **Téléchargés** : triés par date de publication. Chaque ligne affiche la date de publication de l'épisode, la taille du fichier, la durée et l'état d'écoute (restant ou écouté), avec un bouton Lire et un bouton Supprimer le fichier.
 - En-tête : l'espace total utilisé, et un bouton « Tout supprimer » avec confirmation.
 - Un toucher sur une ligne ouvre le détail de l'épisode.
 - Supprimer un fichier ne touche pas à la progression ni au statut écouté.
