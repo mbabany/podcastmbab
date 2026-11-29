@@ -37,4 +37,21 @@ class MigrationTest {
             assertEquals(true, c.isNull(0))
         }
     }
+
+    @Test fun migrate2To3PutsNewEpisodesInInbox() {
+        helper.createDatabase("mig3.db", 2).apply {
+            execSQL("INSERT INTO podcast (id, feedUrl, title, author, description, subscribedAt, lastRefreshAt, autoDownload) VALUES (1, 'https://x/feed', 'Pod', '', '', 0, 0, 0)")
+            execSQL(
+                "INSERT INTO episode (id, podcastId, guid, title, description, pubDate, durationMs, audioUrl, positionMs, lastPlayedAt, completed, downloadState, downloadProgress, isNew) " +
+                    "VALUES (10, 1, 'a', 'Ancien', '', 0, 0, 'https://x/a.mp3', 5000, 0, 0, 'NONE', 0, 0), " +
+                    "(11, 1, 'b', 'Nouveau', '', 0, 0, 'https://x/b.mp3', 0, 0, 0, 'NONE', 0, 1)"
+            )
+            close()
+        }
+        val db = helper.runMigrationsAndValidate("mig3.db", 3, true, AppDatabase.MIGRATION_2_3)
+        db.query("SELECT id, inInbox, positionMs FROM episode ORDER BY id").use { c ->
+            c.moveToNext(); assertEquals(0, c.getInt(1)); assertEquals(5000L, c.getLong(2))
+            c.moveToNext(); assertEquals(1, c.getInt(1))
+        }
+    }
 }

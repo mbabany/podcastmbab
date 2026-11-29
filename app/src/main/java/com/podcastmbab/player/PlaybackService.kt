@@ -19,6 +19,11 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.CommandButton
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionError
+import androidx.media3.session.SessionResult
+import android.os.Bundle
+import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.podcastmbab.MainActivity
 import com.podcastmbab.PodcastMbabApp
@@ -92,18 +97,7 @@ class PlaybackService : MediaSessionService() {
         session = MediaSession.Builder(this, player)
             .setCallback(SessionCallback())
             .setSessionActivity(sessionActivity)
-            .setCustomLayout(
-                listOf(
-                    CommandButton.Builder(CommandButton.ICON_SKIP_BACK)
-                        .setPlayerCommand(Player.COMMAND_SEEK_BACK)
-                        .setDisplayName("Reculer")
-                        .build(),
-                    CommandButton.Builder(CommandButton.ICON_SKIP_FORWARD)
-                        .setPlayerCommand(Player.COMMAND_SEEK_FORWARD)
-                        .setDisplayName("Avancer")
-                        .build(),
-                )
-            )
+            .setCustomLayout(skipButtons())
             .build()
 
         exo.addListener(PlayerListener())
@@ -111,7 +105,9 @@ class PlaybackService : MediaSessionService() {
 
         scope.launch {
             container.settings.settings.collect { s ->
+                val skipsChanged = s.skipBackSec != settings.skipBackSec || s.skipForwardSec != settings.skipForwardSec
                 settings = s
+                if (skipsChanged) session?.setCustomLayout(skipButtons())
                 updatePauseAtEnd()
                 applySpeed()
                 applyVolume()
@@ -148,6 +144,38 @@ class PlaybackService : MediaSessionService() {
     private fun skipBy(deltaMs: Long) {
         val dur = exo.duration.takeIf { it != C.TIME_UNSET } ?: 0
         exo.seekTo(SkipEngine.seekBy(exo.currentPosition, deltaMs, dur))
+    }
+
+    /**
+     * Boutons −Y s / +X s du mini-lecteur système (notification, écran de verrouillage, Bluetooth).
+     * Ce sont des commandes personnalisées : comme « précédent / suivant » ne sont pas proposés
+     * (voir onConnect), Android 13+ les place dans ces deux emplacements.
+     */
+    private fun skipButtons(): List<CommandButton> = listOf(
+        CommandButton.Builder(backIcon(settings.skipBackSec))
+            .setSessionCommand(CMD_SKIP_BACK)
+            .setDisplayName("Reculer de ${settings.skipBackSec} s")
+            .build(),
+        CommandButton.Builder(forwardIcon(settings.skipForwardSec))
+            .setSessionCommand(CMD_SKIP_FORWARD)
+            .setDisplayName("Avancer de ${settings.skipForwardSec} s")
+            .build(),
+    )
+
+    private fun backIcon(sec: Int) = when (sec) {
+        5 -> CommandButton.ICON_SKIP_BACK_5
+        10 -> CommandButton.ICON_SKIP_BACK_10
+        15 -> CommandButton.ICON_SKIP_BACK_15
+        30 -> CommandButton.ICON_SKIP_BACK_30
+        else -> CommandButton.ICON_SKIP_BACK
+    }
+
+    private fun forwardIcon(sec: Int) = when (sec) {
+        5 -> CommandButton.ICON_SKIP_FORWARD_5
+        10 -> CommandButton.ICON_SKIP_FORWARD_10
+        15 -> CommandButton.ICON_SKIP_FORWARD_15
+        30 -> CommandButton.ICON_SKIP_FORWARD_30
+        else -> CommandButton.ICON_SKIP_FORWARD
     }
 
     private fun applySpeed() {
@@ -342,6 +370,39 @@ class PlaybackService : MediaSessionService() {
     }
 
     private inner class SessionCallback : MediaSession.Callback {
+        override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
+            val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
+                .add(CMD_SKIP_BACK)
+                .add(CMD_SKIP_FORWARD)
+                .build()
+            // Pas de « précédent / suivant » : leurs emplacements reçoivent nos boutons −15 / +30.
+            val playerCommands = MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS.buildUpon()
+                .remove(Player.COMMAND_SEEK_TO_PREVIOUS)
+                .remove(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+                .remove(Player.COMMAND_SEEK_TO_NEXT)
+                .remove(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+                .build()
+            return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                .setAvailableSessionCommands(sessionCommands)
+                .setAvailablePlayerCommands(playerCommands)
+                .setCustomLayout(skipButtons())
+                .build()
+        }
+
+        override fun onCustomCommand(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            customCommand: SessionCommand,
+            args: Bundle,
+        ): ListenableFuture<SessionResult> {
+            when (customCommand.customAction) {
+                CMD_SKIP_BACK.customAction -> skipBy(-settings.skipBackSec * 1000L)
+                CMD_SKIP_FORWARD.customAction -> skipBy(settings.skipForwardSec * 1000L)
+                else -> return Futures.immediateFuture(SessionResult(SessionError.ERROR_NOT_SUPPORTED))
+            }
+            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+        }
+
         override fun onAddMediaItems(
             mediaSession: MediaSession,
             controller: MediaSession.ControllerInfo,
@@ -397,6 +458,8 @@ class PlaybackService : MediaSessionService() {
     }
 
     private companion object {
+        val CMD_SKIP_BACK = SessionCommand("com.podcastmbab.SKIP_BACK", Bundle.EMPTY)
+        val CMD_SKIP_FORWARD = SessionCommand("com.podcastmbab.SKIP_FORWARD", Bundle.EMPTY)
         const val TICK_MS = 250L
         const val SAVE_EVERY_MS = 5_000L
     }

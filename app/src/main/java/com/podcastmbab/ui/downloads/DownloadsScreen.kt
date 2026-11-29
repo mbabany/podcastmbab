@@ -127,6 +127,10 @@ private fun ActiveRow(container: AppContainer, ewp: EpisodeWithPodcast, onOpenEp
         Artwork(e.imageUrl ?: ewp.podcast.artworkUrl, 48.dp)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
+            Text(
+                listOf(ewp.podcast.title, Format.date(e.pubDate)).filter { it.isNotEmpty() }.joinToString(" · "),
+                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
+            )
             Text(e.title, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             when (e.downloadState) {
                 DownloadState.RUNNING -> {
@@ -171,6 +175,7 @@ private fun DoneRow(
             Text(e.title, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(
                 listOfNotNull(
+                    Format.date(e.pubDate).takeIf { it.isNotEmpty() },
                     Formatter.formatShortFileSize(ctx, bytes),
                     if (e.durationMs > 0) Format.minutes(e.durationMs) else null,
                     when {

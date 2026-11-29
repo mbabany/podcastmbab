@@ -18,7 +18,9 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -113,12 +115,13 @@ fun LibraryScreen(container: AppContainer, onOpenPodcast: (Long) -> Unit, onOpen
     }
 }
 
-/** Fil « Nouveautés » : derniers épisodes de tous les abonnements. */
+/** Onglet Nouveautés (spec 03) : épisodes arrivés après l'abonnement, jusqu'à ce qu'on les retire. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun InboxScreen(container: AppContainer, playerState: PlayerUiState, onOpenEpisode: (Long) -> Unit) {
-    val episodes by remember { container.podcasts.observeLatest() }.collectAsStateWithLifecycle(emptyList())
+    val episodes by remember { container.podcasts.observeInbox() }.collectAsStateWithLifecycle(emptyList())
     var refreshing by remember { mutableStateOf(false) }
+    var confirmClear by remember { mutableStateOf(false) }
     PullToRefreshBox(
         isRefreshing = refreshing,
         onRefresh = {
@@ -128,16 +131,36 @@ fun InboxScreen(container: AppContainer, playerState: PlayerUiState, onOpenEpiso
         modifier = Modifier.fillMaxSize(),
     ) {
         LazyColumn(Modifier.fillMaxSize()) {
-            item { Text("Nouveautés", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(16.dp)) }
-            if (episodes.isEmpty()) item { CenteredMessage("Rien pour l'instant.") }
+            item {
+                Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Nouveautés", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+                    if (episodes.isNotEmpty()) TextButton(onClick = { confirmClear = true }) { Text("Tout effacer") }
+                }
+            }
+            if (episodes.isEmpty()) item {
+                CenteredMessage("Aucune nouveauté. Les épisodes publiés après ton abonnement apparaîtront ici.")
+            }
             items(episodes, key = { it.episode.id }) { ewp ->
                 EpisodeRow(
                     container, ewp.episode, ewp.podcast,
                     isCurrent = playerState.episodeId == ewp.episode.id,
                     isPlaying = playerState.isPlaying,
+                    onRemoveFromInbox = { container.appScope.launch { container.podcasts.removeFromInbox(ewp.episode.id) } },
                     onOpen = { onOpenEpisode(ewp.episode.id) },
                 )
             }
         }
     }
+    if (confirmClear) AlertDialog(
+        onDismissRequest = { confirmClear = false },
+        title = { Text("Effacer les nouveautés ?") },
+        text = { Text("Les épisodes restent disponibles dans la page de chaque podcast.") },
+        confirmButton = {
+            TextButton(onClick = {
+                confirmClear = false
+                container.appScope.launch { container.podcasts.clearInbox() }
+            }) { Text("Effacer") }
+        },
+        dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("Annuler") } },
+    )
 }

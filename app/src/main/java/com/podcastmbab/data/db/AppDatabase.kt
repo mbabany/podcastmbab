@@ -18,7 +18,7 @@ class Converters {
 
 @Database(
     entities = [PodcastEntity::class, EpisodeEntity::class, ChapterEntity::class],
-    version = 2,
+    version = 3,
     exportSchema = true,
 )
 @TypeConverters(Converters::class)
@@ -30,7 +30,7 @@ abstract class AppDatabase : RoomDatabase() {
     companion object {
         fun build(context: Context): AppDatabase =
             Room.databaseBuilder(context, AppDatabase::class.java, DB_NAME)
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .build()
 
         const val DB_NAME = "podcastmbab.db"
@@ -40,6 +40,15 @@ abstract class AppDatabase : RoomDatabase() {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE episode ADD COLUMN isNew INTEGER NOT NULL DEFAULT 0")
                 db.execSQL("ALTER TABLE podcast ADD COLUMN volumeDbOverride INTEGER")
+            }
+        }
+
+        /** v3 : onglet Nouveautés limité aux épisodes arrivés après l'abonnement (colonne inInbox). */
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE episode ADD COLUMN inInbox INTEGER NOT NULL DEFAULT 0")
+                // Les épisodes déjà signalés « nouveaux » entrent dans les Nouveautés.
+                db.execSQL("UPDATE episode SET inInbox = 1 WHERE isNew = 1")
             }
         }
     }

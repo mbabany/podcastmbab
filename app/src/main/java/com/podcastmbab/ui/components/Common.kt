@@ -73,6 +73,7 @@ fun EpisodeRow(
     showNew: Boolean = episode.isNew,
     isCurrent: Boolean,
     isPlaying: Boolean,
+    onRemoveFromInbox: (() -> Unit)? = null,
     onOpen: () -> Unit,
 ) {
     val scope = container.appScope
@@ -137,6 +138,9 @@ fun EpisodeRow(
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                 DropdownMenuItem(text = { Text("Lire ensuite") }, onClick = { menu = false; container.player.playNext(episode.id) })
                 DropdownMenuItem(text = { Text("Ajouter à la file") }, onClick = { menu = false; container.player.addToQueue(episode.id) })
+                onRemoveFromInbox?.let { remove ->
+                    DropdownMenuItem(text = { Text("Retirer des nouveautés") }, onClick = { menu = false; remove() })
+                }
                 DropdownMenuItem(
                     text = { Text(if (episode.completed) "Marquer non lu" else "Marquer lu") },
                     onClick = { menu = false; scope.launch { container.podcasts.setCompleted(episode.id, !episode.completed) } },

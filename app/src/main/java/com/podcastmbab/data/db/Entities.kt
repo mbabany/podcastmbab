@@ -57,6 +57,9 @@ data class EpisodeEntity(
     /** Nouvel épisode apparu après l'abonnement, pas encore vu (spec 03 : pastille). */
     @androidx.room.ColumnInfo(defaultValue = "0")
     val isNew: Boolean = false,
+    /** Présent dans l'onglet Nouveautés (arrivé après l'abonnement, pas encore retiré). Spec 03. */
+    @androidx.room.ColumnInfo(defaultValue = "0")
+    val inInbox: Boolean = false,
 ) {
     val isStarted: Boolean get() = positionMs > 0 && !completed
 }

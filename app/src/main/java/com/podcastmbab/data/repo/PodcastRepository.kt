@@ -24,6 +24,9 @@ class PodcastRepository(
     fun observePodcast(id: Long) = podcasts.observe(id)
     fun observeEpisodes(podcastId: Long) = episodes.observeForPodcast(podcastId)
     fun observeLatest() = episodes.observeLatest()
+    fun observeInbox() = episodes.observeInbox()
+    suspend fun clearInbox() = episodes.clearInbox()
+    suspend fun removeFromInbox(id: Long) = episodes.removeFromInbox(id)
     fun observeInProgress() = episodes.observeInProgress()
     fun observeEpisode(id: Long) = episodes.observeWithPodcast(id)
     fun observeDownloads() = episodes.observeDownloads()
@@ -91,7 +94,7 @@ class PodcastRepository(
                     val entity = EpisodeEntity(
                         podcastId = podcastId, guid = e.guid, title = e.title, description = e.description,
                         pubDate = e.pubDate, durationMs = e.durationMs, audioUrl = e.audioUrl,
-                        chaptersUrl = e.chaptersUrl, imageUrl = e.imageUrl, isNew = markNew,
+                        chaptersUrl = e.chaptersUrl, imageUrl = e.imageUrl, isNew = markNew, inInbox = markNew,
                     )
                     val id = episodes.insert(entity)
                     if (id > 0) inserted += entity.copy(id = id)

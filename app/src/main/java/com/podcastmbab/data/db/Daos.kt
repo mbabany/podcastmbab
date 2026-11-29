@@ -53,6 +53,17 @@ interface EpisodeDao {
     @Query("SELECT * FROM episode ORDER BY pubDate DESC LIMIT :limit")
     fun observeLatest(limit: Int = 200): Flow<List<EpisodeWithPodcast>>
 
+    /** Onglet Nouveautés : uniquement les épisodes arrivés après l'abonnement et pas encore retirés. */
+    @Transaction
+    @Query("SELECT * FROM episode WHERE inInbox = 1 ORDER BY pubDate DESC")
+    fun observeInbox(): Flow<List<EpisodeWithPodcast>>
+
+    @Query("UPDATE episode SET inInbox = 0 WHERE inInbox = 1")
+    suspend fun clearInbox()
+
+    @Query("UPDATE episode SET inInbox = 0 WHERE id = :id")
+    suspend fun removeFromInbox(id: Long)
+
     @Transaction
     @Query("SELECT * FROM episode WHERE positionMs > 0 AND completed = 0 ORDER BY lastPlayedAt DESC")
     fun observeInProgress(): Flow<List<EpisodeWithPodcast>>
