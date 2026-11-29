@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Sauvegarde cloud et transfert d'appareil (API 31+) : base de données et réglages, sans les fichiers audio. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <include domain="database" path="podcastmbab.db" />
+        <include domain="file" path="datastore/" />
+        <exclude domain="file" path="episodes/" />
+    </cloud-backup>
+    <device-transfer>
+        <include domain="database" path="podcastmbab.db" />
+        <include domain="file" path="datastore/" />
+        <exclude domain="file" path="episodes/" />
+    </device-transfer>
+</data-extraction-rules>

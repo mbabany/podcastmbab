@@ -70,6 +70,7 @@ fun EpisodeRow(
     container: AppContainer,
     episode: EpisodeEntity,
     podcast: PodcastEntity?,
+    showNew: Boolean = episode.isNew,
     isCurrent: Boolean,
     isPlaying: Boolean,
     onOpen: () -> Unit,
@@ -112,7 +113,7 @@ fun EpisodeRow(
                     Spacer(Modifier.width(6.dp))
                     Text("${Format.minutes(episode.durationMs - episode.positionMs)} restantes", style = MaterialTheme.typography.labelSmall)
                 }
-                episode.positionMs == 0L && episode.playedAt == null -> Text(
+                showNew -> Text(
                     "● Nouveau", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary,
                 )
             }

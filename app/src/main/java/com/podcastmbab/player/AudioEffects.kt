@@ -5,7 +5,8 @@ import android.media.audiofx.LoudnessEnhancer
 import android.os.Build
 import android.util.Log
 
-/** Spec 05 — amplification (LoudnessEnhancer) et normalisation des voix (DynamicsProcessing, API 28+). */
+/** Spec 05 — amplification positive (LoudnessEnhancer) et normalisation des voix (DynamicsProcessing, API 28+).
+ * Le volume négatif est appliqué par le lecteur lui-même (Player.volume), voir [linearGain]. */
 class AudioEffects {
     private var sessionId = 0
     private var enhancer: LoudnessEnhancer? = null
@@ -78,5 +79,11 @@ class AudioEffects {
         sessionId = 0
     }
 
-    private companion object { const val TAG = "AudioEffects" }
+    companion object {
+        private const val TAG = "AudioEffects"
+
+        /** Gain linéaire du lecteur pour un volume en dB : atténuation si < 0, 1 sinon (l'amplification passe par LoudnessEnhancer). */
+        fun linearGain(volumeDb: Int): Float =
+            if (volumeDb >= 0) 1f else Math.pow(10.0, volumeDb / 20.0).toFloat()
+    }
 }

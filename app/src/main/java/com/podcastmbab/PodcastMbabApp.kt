@@ -12,10 +12,11 @@ class PodcastMbabApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        CrashReporter.install(this)
         container = AppContainer(this)
         MainScope().launch {
             container.settings.settings.map { it.refreshIntervalH }.distinctUntilChanged().collect {
-                container.downloads.schedulePeriodicRefresh(it)
+                runCatching { container.downloads.schedulePeriodicRefresh(it) }
             }
         }
     }

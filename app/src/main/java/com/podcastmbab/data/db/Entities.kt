@@ -20,6 +20,8 @@ data class PodcastEntity(
     val skipIntroSecOverride: Int? = null,
     val skipOutroSecOverride: Int? = null,
     val autoDownload: Boolean = false,
+    /** Volume en dB (-15..+15), null = réglage global (spec 05/07). */
+    val volumeDbOverride: Int? = null,
 )
 
 enum class DownloadState { NONE, QUEUED, RUNNING, DONE, FAILED }
@@ -52,6 +54,9 @@ data class EpisodeEntity(
     val downloadState: DownloadState = DownloadState.NONE,
     val downloadProgress: Int = 0,
     val localPath: String? = null,
+    /** Nouvel épisode apparu après l'abonnement, pas encore vu (spec 03 : pastille). */
+    @androidx.room.ColumnInfo(defaultValue = "0")
+    val isNew: Boolean = false,
 ) {
     val isStarted: Boolean get() = positionMs > 0 && !completed
 }

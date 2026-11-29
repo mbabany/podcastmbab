@@ -14,8 +14,19 @@ android {
         applicationId = "com.podcastmbab"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
+    }
+
+    // Clé de signature fixe, versionnée : chaque build peut s'installer PAR-DESSUS la version
+    // précédente sans désinstaller, donc sans perdre abonnements, progression et réglages.
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("signing/podcastmbab-debug.jks")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
     }
 
     buildTypes {
@@ -30,10 +41,19 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true }
-    testOptions { unitTests.isReturnDefaultValues = true }
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+        unitTests.isIncludeAndroidResources = true
+        unitTests.all { test ->
+            // Permet de pointer Robolectric vers un miroir Maven (-Probolectric.repo=...)
+            (project.findProperty("robolectric.repo") as String?)?.let { test.systemProperty("robolectric.dependency.repo.url", it) }
+        }
+    }
 }
 
 ksp { arg("room.schemaLocation", "$projectDir/schemas") }
+// Schémas Room accessibles aux tests de migration (Robolectric lit les assets debug)
+android.sourceSets["debug"].assets.srcDir("$projectDir/schemas")
 
 dependencies {
     val composeBom = platform("androidx.compose:compose-bom:2024.12.01")
@@ -70,4 +90,9 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     testImplementation("net.sf.kxml:kxml2:2.3.0")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
+    testImplementation("org.robolectric:robolectric:4.14.1")
+    testImplementation("androidx.test:core-ktx:1.6.1")
+    testImplementation("androidx.room:room-testing:$room")
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 }

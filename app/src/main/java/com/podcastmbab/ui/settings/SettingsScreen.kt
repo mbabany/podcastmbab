@@ -46,9 +46,10 @@ fun SettingsScreen(container: AppContainer) {
         SliderRow("Vitesse par défaut", s.defaultSpeed, Settings.MIN_SPEED..Settings.MAX_SPEED, 24, Format::speed) { v ->
             update { it.copy(defaultSpeed = Math.round(v * 10) / 10f) }
         }
-        SliderRow("Amplification", s.boostDb.toFloat(), 0f..Settings.MAX_BOOST_DB.toFloat(), Settings.MAX_BOOST_DB - 1, { "+${it.toInt()} dB" }) { v ->
-            update { it.copy(boostDb = v.toInt()) }
-        }
+        SliderRow(
+            "Volume", s.volumeDb.toFloat(), Settings.MIN_VOLUME_DB.toFloat()..Settings.MAX_VOLUME_DB.toFloat(),
+            Settings.MAX_VOLUME_DB - Settings.MIN_VOLUME_DB - 1, { Format.db(it.toInt()) },
+        ) { v -> update { it.copy(volumeDb = v.toInt()) } }
         SwitchRow("Normaliser les voix", "Compresse les écarts de volume (Android 9+)", s.normalizeVoices) { v -> update { it.copy(normalizeVoices = v) } }
         SliderRow("Reculer à la reprise", s.rewindOnResumeSec.toFloat(), 0f..10f, 9, { "${it.toInt()} s (après 5 min de pause)" }) { v ->
             update { it.copy(rewindOnResumeSec = v.toInt()) }
@@ -72,6 +73,9 @@ fun SettingsScreen(container: AppContainer) {
         SwitchRow("Wi-Fi uniquement", null, s.wifiOnlyDownloads) { v -> update { it.copy(wifiOnlyDownloads = v) } }
         SwitchRow("Supprimer les épisodes écoutés", "24 h après la fin d'écoute", s.autoDeletePlayed) { v -> update { it.copy(autoDeletePlayed = v) } }
         ChoiceRow("Rafraîchir les flux toutes les", s.refreshIntervalH, Settings.REFRESH_INTERVALS, { "$it h" }) { v -> update { it.copy(refreshIntervalH = v) } }
+
+        Section("Sauvegarde")
+        BackupSection(container)
 
         Section("Pubs")
         Text(
@@ -155,5 +159,53 @@ fun OverrideRow(
             onChange(if (useGlobal) null else global)
         }
         if (override != null) SliderRow("", override, range, steps, format) { onChange(it) }
+    }
+}
+
+/** Spec 11 — export / import manuel des données (abonnements, progression, réglages). */
+@Composable
+private fun BackupSection(container: AppContainer) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    var message by remember { mutableStateOf<String?>(null) }
+    val exportLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        container.appScope.launch {
+            message = runCatching {
+                val text = container.backup.exportJson()
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    ctx.contentResolver.openOutputStream(uri)!!.use { it.write(text.toByteArray()) }
+                }
+                "Sauvegarde exportée."
+            }.getOrElse { "Échec de l'export : ${it.message}" }
+        }
+    }
+    val importLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        message = "Import en cours…"
+        container.appScope.launch {
+            message = runCatching {
+                val text = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    ctx.contentResolver.openInputStream(uri)!!.use { it.readBytes().decodeToString() }
+                }
+                val r = container.backup.importJson(text)
+                "Importé : ${r.podcasts} podcasts, ${r.episodes} épisodes avec progression."
+            }.getOrElse { "Échec de l'import : ${it.message}" }
+        }
+    }
+    Column(Modifier.padding(horizontal = 16.dp)) {
+        Text(
+            "Tes abonnements, ta progression et tes réglages sont conservés quand tu installes une nouvelle version par-dessus. " +
+                "Avant de désinstaller ou de changer de téléphone, exporte-les dans un fichier.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 8.dp)) {
+            androidx.compose.material3.OutlinedButton(onClick = { exportLauncher.launch("podcastmbab-sauvegarde.json") }) { Text("Exporter") }
+            androidx.compose.material3.OutlinedButton(onClick = { importLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) }) { Text("Importer") }
+        }
+        message?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
     }
 }

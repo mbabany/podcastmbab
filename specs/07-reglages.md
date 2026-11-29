@@ -10,7 +10,7 @@ Centraliser tous les réglages ; certains peuvent être surchargés par podcast.
 | `skipBackSec` | Reculer de | 5–90 s | 15 |
 | `headsetNextPrevAsSkip` | Boutons écouteurs suivant/précédent = avancer/reculer | bool | true |
 | `defaultSpeed` | Vitesse par défaut | 0,5–3,0 | 1,0 |
-| `boostDb` | Amplification | 0–15 dB | 0 |
+| `volumeDb` (clé `boostDb`) | Volume | −15 à +15 dB | 0 |
 | `normalizeVoices` | Normaliser les voix | bool | false |
 | `rewindOnResumeSec` | Reculer à la reprise (pause > 5 min) | 0–10 s | 3 |
 | `skipIntroSec` | Sauter les N premières secondes | 0–300 s | 0 |
@@ -18,14 +18,14 @@ Centraliser tous les réglages ; certains peuvent être surchargés par podcast.
 | `autoPlayNext` | Enchaîner l'épisode suivant | bool | true |
 | `wifiOnlyDownloads` | Télécharger en Wi-Fi uniquement | bool | true |
 | `autoDeletePlayed` | Supprimer les épisodes terminés | bool | true |
-| `refreshIntervalH` | Fréquence de rafraîchissement | 1/3/6/12/24 h | 6 |
+| `refreshIntervalH` | Fréquence de rafraîchissement | 1/3/6/12/24/48 h | 24 |
 | `skipAdChapters` | Sauter les chapitres « pub » (P3) | bool | true |
 | `skipDetectedAds` | Sauter les pubs détectées (P4) | off / demander / auto | demander |
 | `adDetectionWhen` | Analyse des épisodes (P4) | jamais / en charge + Wi-Fi / toujours | en charge + Wi-Fi |
 | `whisperModel` | Modèle de transcription (P4) | tiny / base | tiny |
 
 ## Surcharges par podcast (colonnes `podcast`)
-`speedOverride`, `skipIntroSecOverride`, `skipOutroSecOverride`, `autoDownload`, `adDetectionEnabled`. Valeur `NULL` = utiliser le global.
+`speedOverride`, `volumeDbOverride`, `skipIntroSecOverride`, `skipOutroSecOverride`, `autoDownload`, `adDetectionEnabled`. Valeur `NULL` = utiliser le global.
 
 ## Écrans
 - Réglages globaux : sections « Lecture », « Saut automatique », « Téléchargements », « Pubs », « À propos ».

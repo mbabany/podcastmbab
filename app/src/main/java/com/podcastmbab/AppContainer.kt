@@ -20,6 +20,7 @@ class AppContainer(context: Context) {
     val downloads = DownloadRepository(context, db, settings)
     val podcasts = PodcastRepository(db, RssParser { Xml.newPullParser() }) { downloads }
     val chapters = ChapterRepository(db)
+    val backup = com.podcastmbab.data.repo.BackupRepository(db, settings, podcasts)
     val playback = PlaybackBridge()
     val player = PlayerConnection(context)
     /** Portée applicative pour les écritures déclenchées depuis l'UI (survit aux changements d'écran). */

@@ -26,6 +26,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -64,6 +65,13 @@ fun PodcastScreen(
     var confirmUnsub by remember { mutableStateOf(false) }
     var expanded by remember { mutableStateOf(false) }
     val p = podcast
+
+    // Spec 03 AC7 : ouvrir le podcast efface sa pastille ; les épisodes restent marqués « Nouveau » pendant cette visite.
+    var newIdsThisVisit by remember { mutableStateOf(emptySet<Long>()) }
+    LaunchedEffect(podcastId) {
+        newIdsThisVisit = container.db.episodeDao().getForPodcast(podcastId).filter { it.isNew }.map { it.id }.toSet()
+        container.podcasts.clearNew(podcastId)
+    }
 
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
@@ -104,7 +112,7 @@ fun PodcastScreen(
                 }
                 items(episodes, key = { it.id }) { e ->
                     EpisodeRow(
-                        container, e, null,
+                        container, e, null, showNew = e.id in newIdsThisVisit,
                         isCurrent = playerState.episodeId == e.id, isPlaying = playerState.isPlaying,
                         onOpen = { onOpenEpisode(e.id) },
                     )
@@ -158,6 +166,12 @@ fun PodcastSettingsScreen(container: AppContainer, podcastId: Long, onBack: () -
                 title = "Sauter les dernières secondes", override = p.skipOutroSecOverride?.toFloat(), global = settings.skipOutroSec.toFloat(),
                 range = 0f..Settings.MAX_SKIP_INTRO_OUTRO.toFloat(), steps = 59, format = { "${it.toInt()} s" },
                 onChange = { v -> save { it.copy(skipOutroSecOverride = v?.toInt()) } },
+            )
+            OverrideRow(
+                title = "Volume", override = p.volumeDbOverride?.toFloat(), global = settings.volumeDb.toFloat(),
+                range = Settings.MIN_VOLUME_DB.toFloat()..Settings.MAX_VOLUME_DB.toFloat(),
+                steps = Settings.MAX_VOLUME_DB - Settings.MIN_VOLUME_DB - 1, format = { Format.db(it.toInt()) },
+                onChange = { v -> save { it.copy(volumeDbOverride = v?.toInt()) } },
             )
             SwitchRow("Téléchargement automatique", "Télécharger les nouveaux épisodes", p.autoDownload) { v -> save { it.copy(autoDownload = v) } }
         }

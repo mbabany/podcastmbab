@@ -187,7 +187,7 @@ fun PlayerScreen(container: AppContainer, state: PlayerUiState, onBack: () -> Un
             AssistChip(onClick = { showSpeed = true }, label = { Text(Format.speed(state.speed)) }, leadingIcon = { Icon(Icons.Filled.Speed, null) })
             AssistChip(
                 onClick = { showBoost = true },
-                label = { Text(if (settings.boostDb > 0) "+${settings.boostDb} dB" else "Volume") },
+                label = { Text(settings.volumeFor(data.podcast).let { if (it == 0) "Volume" else Format.db(it) }) },
                 leadingIcon = { Icon(Icons.AutoMirrored.Filled.VolumeUp, null) },
             )
             if (chapters.isNotEmpty()) AssistChip(
@@ -229,7 +229,7 @@ fun PlayerScreen(container: AppContainer, state: PlayerUiState, onBack: () -> Un
             }
         }
         if (showSpeed) SpeedDialog(container, data, settings, state.speed) { showSpeed = false }
-        if (showBoost) BoostDialog(container, settings) { showBoost = false }
+        if (showBoost) VolumeDialog(container, data, settings) { showBoost = false }
     }
 }
 
@@ -396,20 +396,49 @@ private fun SpeedDialog(container: AppContainer, data: EpisodeWithPodcast, setti
     )
 }
 
+/** Volume -15..+15 dB, global ou pour ce podcast seulement (spec 05). */
 @Composable
-private fun BoostDialog(container: AppContainer, settings: Settings, onDismiss: () -> Unit) {
-    var db by remember { mutableFloatStateOf(settings.boostDb.toFloat()) }
+private fun VolumeDialog(container: AppContainer, data: EpisodeWithPodcast, settings: Settings, onDismiss: () -> Unit) {
+    var db by remember { mutableFloatStateOf(settings.volumeFor(data.podcast).toFloat()) }
+    var onlyThisPodcast by remember { mutableStateOf(data.podcast.volumeDbOverride != null) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Amplification · +${db.toInt()} dB") },
+        title = { Text("Volume · ${Format.db(db.toInt())}") },
         text = {
-            Slider(
-                value = db, onValueChange = { db = it },
-                onValueChangeFinished = { container.appScope.launch { container.settings.update { it.copy(boostDb = db.toInt()) } } },
-                valueRange = 0f..Settings.MAX_BOOST_DB.toFloat(), steps = Settings.MAX_BOOST_DB - 1,
-            )
+            Column {
+                Slider(
+                    value = db, onValueChange = { db = it },
+                    valueRange = Settings.MIN_VOLUME_DB.toFloat()..Settings.MAX_VOLUME_DB.toFloat(),
+                    steps = Settings.MAX_VOLUME_DB - Settings.MIN_VOLUME_DB - 1,
+                )
+                Row {
+                    Text("Plus bas", style = MaterialTheme.typography.labelSmall)
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = { db = 0f }) { Text("0 dB") }
+                    Spacer(Modifier.weight(1f))
+                    Text("Amplifié", style = MaterialTheme.typography.labelSmall)
+                }
+                Row(Modifier.clickable { onlyThisPodcast = !onlyThisPodcast }, verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(onlyThisPodcast, { onlyThisPodcast = it })
+                    Text("Seulement pour « ${data.podcast.title} »", maxLines = 2)
+                }
+            }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("OK") } },
+        confirmButton = {
+            TextButton(onClick = {
+                val v = db.toInt()
+                container.appScope.launch {
+                    if (onlyThisPodcast) {
+                        container.podcasts.updatePodcast(data.podcast.copy(volumeDbOverride = v))
+                    } else {
+                        if (data.podcast.volumeDbOverride != null) container.podcasts.updatePodcast(data.podcast.copy(volumeDbOverride = null))
+                        container.settings.update { it.copy(volumeDb = v) }
+                    }
+                }
+                onDismiss()
+            }) { Text("OK") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Annuler") } },
     )
 }
 

@@ -8,6 +8,8 @@ import androidx.room.Transaction
 import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
+data class NewCount(val podcastId: Long, val count: Int)
+
 @Dao
 interface PodcastDao {
     @Query("SELECT * FROM podcast ORDER BY title COLLATE NOCASE")
@@ -24,6 +26,10 @@ interface PodcastDao {
 
     @Query("SELECT * FROM podcast WHERE feedUrl = :feedUrl")
     suspend fun getByFeed(feedUrl: String): PodcastEntity?
+
+    /** Nombre de nouveaux épisodes par podcast (pastilles de la grille). */
+    @Query("SELECT podcastId AS podcastId, COUNT(*) AS count FROM episode WHERE isNew = 1 GROUP BY podcastId")
+    fun observeNewCounts(): Flow<List<NewCount>>
 
     @Query("SELECT feedUrl FROM podcast")
     fun observeFeedUrls(): Flow<List<String>>
@@ -94,6 +100,12 @@ interface EpisodeDao {
         id: Long, title: String, description: String, pubDate: Long, durationMs: Long,
         audioUrl: String, chaptersUrl: String?, imageUrl: String?,
     )
+
+    @Query("UPDATE episode SET isNew = 0 WHERE podcastId = :podcastId AND isNew = 1")
+    suspend fun clearNew(podcastId: Long)
+
+    @Query("UPDATE episode SET isNew = 0 WHERE id = :id AND isNew = 1")
+    suspend fun clearNewEpisode(id: Long)
 
     @Query("UPDATE episode SET positionMs = :positionMs, lastPlayedAt = :now WHERE id = :id")
     suspend fun updatePosition(id: Long, positionMs: Long, now: Long = System.currentTimeMillis())

@@ -27,6 +27,10 @@ class PodcastRepository(
     fun observeInProgress() = episodes.observeInProgress()
     fun observeEpisode(id: Long) = episodes.observeWithPodcast(id)
     fun observeDownloads() = episodes.observeDownloads()
+    fun observeNewCounts() = podcasts.observeNewCounts()
+
+    /** Pastille : effacée quand on ouvre le podcast (spec 03 AC6). */
+    suspend fun clearNew(podcastId: Long) = episodes.clearNew(podcastId)
 
     suspend fun fetchFeed(feedUrl: String): Pair<ParsedFeed, String> = withContext(Dispatchers.IO) {
         val (xml, finalUrl) = Http.getText(feedUrl)
@@ -47,7 +51,7 @@ class PodcastRepository(
                 lastRefreshAt = System.currentTimeMillis(),
             )
         )
-        upsertEpisodes(id, feed)
+        upsertEpisodes(id, feed, markNew = false) // spec 03 AC6 : rien n'est « nouveau » à l'abonnement
         return id
     }
 
@@ -61,7 +65,7 @@ class PodcastRepository(
     }
 
     /** Rafraîchit un podcast ; renvoie les épisodes nouvellement insérés. */
-    suspend fun refresh(podcast: PodcastEntity): List<EpisodeEntity> {
+    suspend fun refresh(podcast: PodcastEntity, markNew: Boolean = true): List<EpisodeEntity> {
         val (feed, finalUrl) = fetchFeed(podcast.feedUrl)
         val updated = podcast.copy(
             title = feed.title.ifEmpty { podcast.title },
@@ -72,13 +76,13 @@ class PodcastRepository(
             feedUrl = if (finalUrl != podcast.feedUrl && podcasts.getByFeed(finalUrl) == null) finalUrl else podcast.feedUrl,
         )
         podcasts.update(updated)
-        return upsertEpisodes(podcast.id, feed)
+        return upsertEpisodes(podcast.id, feed, markNew = markNew)
     }
 
     suspend fun refreshAll(): List<EpisodeEntity> =
         podcasts.getAll().flatMap { p -> runCatching { refresh(p) }.getOrDefault(emptyList()) }
 
-    private suspend fun upsertEpisodes(podcastId: Long, feed: ParsedFeed): List<EpisodeEntity> {
+    private suspend fun upsertEpisodes(podcastId: Long, feed: ParsedFeed, markNew: Boolean): List<EpisodeEntity> {
         val inserted = mutableListOf<EpisodeEntity>()
         db.withTransaction {
             for (e in feed.episodes) {
@@ -87,7 +91,7 @@ class PodcastRepository(
                     val entity = EpisodeEntity(
                         podcastId = podcastId, guid = e.guid, title = e.title, description = e.description,
                         pubDate = e.pubDate, durationMs = e.durationMs, audioUrl = e.audioUrl,
-                        chaptersUrl = e.chaptersUrl, imageUrl = e.imageUrl,
+                        chaptersUrl = e.chaptersUrl, imageUrl = e.imageUrl, isNew = markNew,
                     )
                     val id = episodes.insert(entity)
                     if (id > 0) inserted += entity.copy(id = id)

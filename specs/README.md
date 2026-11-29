@@ -23,5 +23,6 @@ Un fichier par fonctionnalité. Chaque spec suit le même gabarit :
 | 08 | [Skip intro / outro](08-skip-intro-outro.md) | 2 |
 | 09 | [Skip pubs par segments](09-skip-pubs-segments.md) | 3 |
 | 10 | [Pubs lues par l'animateur](10-pubs-animateur.md) | 4 |
+| 11 | [Sauvegarde & mises à jour](11-sauvegarde.md) | 1 |
 
 **Règle :** toute modification de comportement met à jour la spec dans le même changement.

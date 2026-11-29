@@ -112,9 +112,9 @@ class PlaybackService : MediaSessionService() {
         scope.launch {
             container.settings.settings.collect { s ->
                 settings = s
-                effects.update(s.boostDb, s.normalizeVoices)
                 updatePauseAtEnd()
                 applySpeed()
+                applyVolume()
             }
         }
         scope.launch { container.playback.sleepTimer.collect { updatePauseAtEnd() } }
@@ -153,6 +153,13 @@ class PlaybackService : MediaSessionService() {
     private fun applySpeed() {
         val speed = settings.speedFor(currentPodcast)
         if (exo.playbackParameters.speed != speed) exo.setPlaybackSpeed(speed)
+    }
+
+    /** Volume -15..+15 dB, réglage global ou par podcast (spec 05). */
+    private fun applyVolume() {
+        val db = settings.volumeFor(currentPodcast)
+        effects.update(maxOf(0, db), settings.normalizeVoices)
+        exo.volume = AudioEffects.linearGain(db)
     }
 
     private fun updatePauseAtEnd() {
@@ -267,6 +274,7 @@ class PlaybackService : MediaSessionService() {
             currentEpisode = ewp.episode
             currentPodcast = ewp.podcast
             applySpeed()
+            applyVolume()
             if (needsStart) {
                 // Transition automatique dans la file : on applique reprise / saut d'intro ici.
                 val d = computeStart(ewp.episode, ewp.podcast, null)
@@ -278,6 +286,7 @@ class PlaybackService : MediaSessionService() {
             container.db.podcastDao().observe(ewp.podcast.id).collectLatest { p ->
                 currentPodcast = p
                 applySpeed()
+                applyVolume()
                 currentEpisode = episodeDao.get(id) ?: currentEpisode
             }
         }

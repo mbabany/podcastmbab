@@ -26,5 +26,11 @@ object Format {
     fun date(ms: Long): String =
         if (ms <= 0) "" else DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(ms))
 
+    fun db(v: Int): String = when {
+        v > 0 -> "+$v dB"
+        v < 0 -> "$v dB"
+        else -> "0 dB"
+    }
+
     fun speed(s: Float): String = String.format(Locale.getDefault(), "%.1f×", s)
 }

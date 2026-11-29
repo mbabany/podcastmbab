@@ -1,6 +1,7 @@
 package com.podcastmbab.ui.library
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,6 +18,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Badge
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -26,6 +28,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
@@ -47,6 +50,8 @@ import kotlinx.coroutines.launch
 fun LibraryScreen(container: AppContainer, onOpenPodcast: (Long) -> Unit, onOpenEpisode: (Long) -> Unit) {
     val podcasts by remember { container.podcasts.observeSubscriptions() }.collectAsStateWithLifecycle(emptyList())
     val inProgress by remember { container.podcasts.observeInProgress() }.collectAsStateWithLifecycle(emptyList())
+    val newCounts by remember { container.podcasts.observeNewCounts() }.collectAsStateWithLifecycle(emptyList())
+    val newByPodcast = newCounts.associate { it.podcastId to it.count }
     var refreshing by remember { mutableStateOf(false) }
 
     PullToRefreshBox(
@@ -89,10 +94,18 @@ fun LibraryScreen(container: AppContainer, onOpenPodcast: (Long) -> Unit, onOpen
             }
             items(podcasts, key = { it.id }) { p ->
                 Column(Modifier.padding(4.dp).clickable { onOpenPodcast(p.id) }) {
-                    AsyncImage(
-                        model = p.artworkUrl, contentDescription = p.title, contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(10.dp)),
-                    )
+                    Box {
+                        AsyncImage(
+                            model = p.artworkUrl, contentDescription = p.title, contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(10.dp)),
+                        )
+                        // Pastille « nouveaux épisodes » (spec 03 AC7)
+                        val n = newByPodcast[p.id] ?: 0
+                        if (n > 0) Badge(
+                            modifier = Modifier.align(Alignment.TopEnd).padding(4.dp),
+                            containerColor = MaterialTheme.colorScheme.primary,
+                        ) { Text(if (n > 99) "99+" else "$n", style = MaterialTheme.typography.labelMedium) }
+                    }
                     Text(p.title, style = MaterialTheme.typography.labelMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }

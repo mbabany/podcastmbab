@@ -13,12 +13,14 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 /** Spec 07 — réglages globaux. */
+@kotlinx.serialization.Serializable
 data class Settings(
     val skipForwardSec: Int = 30,
     val skipBackSec: Int = 15,
     val headsetNextPrevAsSkip: Boolean = true,
     val defaultSpeed: Float = 1.0f,
-    val boostDb: Int = 0,
+    /** Volume en dB, de -15 (plus bas) à +15 (amplifié). */
+    val volumeDb: Int = 0,
     val normalizeVoices: Boolean = false,
     val rewindOnResumeSec: Int = 3,
     val skipIntroSec: Int = 0,
@@ -26,18 +28,20 @@ data class Settings(
     val autoPlayNext: Boolean = true,
     val wifiOnlyDownloads: Boolean = true,
     val autoDeletePlayed: Boolean = true,
-    val refreshIntervalH: Int = 6,
+    val refreshIntervalH: Int = 24,
 ) {
     fun speedFor(p: PodcastEntity?) = p?.speedOverride ?: defaultSpeed
     fun introFor(p: PodcastEntity?) = p?.skipIntroSecOverride ?: skipIntroSec
     fun outroFor(p: PodcastEntity?) = p?.skipOutroSecOverride ?: skipOutroSec
+    fun volumeFor(p: PodcastEntity?) = p?.volumeDbOverride ?: volumeDb
 
     companion object {
         val SKIP_STEPS = listOf(5, 10, 15, 30, 45, 60, 90)
-        val REFRESH_INTERVALS = listOf(1, 3, 6, 12, 24)
+        val REFRESH_INTERVALS = listOf(1, 3, 6, 12, 24, 48)
         const val MIN_SPEED = 0.5f
         const val MAX_SPEED = 3.0f
-        const val MAX_BOOST_DB = 15
+        const val MIN_VOLUME_DB = -15
+        const val MAX_VOLUME_DB = 15
         const val MAX_SKIP_INTRO_OUTRO = 300
     }
 }
@@ -50,7 +54,7 @@ class SettingsRepository(private val context: Context) {
         val skipBack = intPreferencesKey("skipBackSec")
         val headset = booleanPreferencesKey("headsetNextPrevAsSkip")
         val speed = floatPreferencesKey("defaultSpeed")
-        val boost = intPreferencesKey("boostDb")
+        val volume = intPreferencesKey("boostDb") // clé historique conservée
         val normalize = booleanPreferencesKey("normalizeVoices")
         val rewind = intPreferencesKey("rewindOnResumeSec")
         val intro = intPreferencesKey("skipIntroSec")
@@ -72,7 +76,7 @@ class SettingsRepository(private val context: Context) {
             skipBackSec = this[K.skipBack] ?: d.skipBackSec,
             headsetNextPrevAsSkip = this[K.headset] ?: d.headsetNextPrevAsSkip,
             defaultSpeed = this[K.speed] ?: d.defaultSpeed,
-            boostDb = this[K.boost] ?: d.boostDb,
+            volumeDb = this[K.volume] ?: d.volumeDb,
             normalizeVoices = this[K.normalize] ?: d.normalizeVoices,
             rewindOnResumeSec = this[K.rewind] ?: d.rewindOnResumeSec,
             skipIntroSec = this[K.intro] ?: d.skipIntroSec,
@@ -91,7 +95,7 @@ class SettingsRepository(private val context: Context) {
             prefs[K.skipBack] = s.skipBackSec.coerceIn(5, 90)
             prefs[K.headset] = s.headsetNextPrevAsSkip
             prefs[K.speed] = s.defaultSpeed.coerceIn(Settings.MIN_SPEED, Settings.MAX_SPEED)
-            prefs[K.boost] = s.boostDb.coerceIn(0, Settings.MAX_BOOST_DB)
+            prefs[K.volume] = s.volumeDb.coerceIn(Settings.MIN_VOLUME_DB, Settings.MAX_VOLUME_DB)
             prefs[K.normalize] = s.normalizeVoices
             prefs[K.rewind] = s.rewindOnResumeSec.coerceIn(0, 10)
             prefs[K.intro] = s.skipIntroSec.coerceIn(0, Settings.MAX_SKIP_INTRO_OUTRO)

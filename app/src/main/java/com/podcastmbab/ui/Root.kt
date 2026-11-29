@@ -1,6 +1,10 @@
 package com.podcastmbab.ui
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
@@ -20,6 +24,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -95,6 +100,35 @@ fun PodcastMbabRoot(container: AppContainer) {
                 is PlayerEvent.Error -> snackbar.showSnackbar(e.message)
             }
         }
+    }
+
+    // Rapport du dernier plantage, s'il y en a un (CrashReporter)
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    var crash by remember { androidx.compose.runtime.mutableStateOf(com.podcastmbab.CrashReporter.read(ctx)) }
+    crash?.let { report ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { },
+            title = { Text("L'app a planté la dernière fois") },
+            text = {
+                Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState())) {
+                    Text("Envoie ce rapport pour qu'on corrige le bug :", style = androidx.compose.material3.MaterialTheme.typography.bodyMedium)
+                    Text(report.take(4000), style = androidx.compose.material3.MaterialTheme.typography.bodySmall)
+                }
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    val send = android.content.Intent(android.content.Intent.ACTION_SEND)
+                        .setType("text/plain")
+                        .putExtra(android.content.Intent.EXTRA_SUBJECT, "Plantage podcastmbab")
+                        .putExtra(android.content.Intent.EXTRA_TEXT, report)
+                    ctx.startActivity(android.content.Intent.createChooser(send, "Partager le rapport"))
+                    com.podcastmbab.CrashReporter.clear(ctx); crash = null
+                }) { Text("Partager") }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { com.podcastmbab.CrashReporter.clear(ctx); crash = null }) { Text("Ignorer") }
+            },
+        )
     }
 
     val showChrome = route != Routes.PLAYER

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Sauvegarde automatique Android (≤ API 30) : base de données et réglages, sans les fichiers audio. -->
+<full-backup-content>
+    <include domain="database" path="podcastmbab.db" />
+    <include domain="file" path="datastore/" />
+    <exclude domain="file" path="episodes/" />
+</full-backup-content>
