@@ -137,3 +137,20 @@ class ChaptersTest {
         return "ID3".toByteArray() + byteArrayOf(3, 0, 0) + synch + body
     }
 }
+
+/**
+ * Garde-fou : le moteur de regex d'Android (ICU) refuse certains drapeaux Java, comme (?U), qui passent
+ * pourtant sur la JVM des tests. Ça a fait planter le lecteur en v0.2.1. On interdit ces drapeaux dans le code.
+ */
+class AndroidRegexCompatTest {
+    @org.junit.Test fun noJavaOnlyRegexFlags() {
+        val root = java.io.File("src/main/java")
+        val offenders = root.walkTopDown().filter { it.extension == "kt" }.flatMap { f ->
+            f.readLines().mapIndexedNotNull { i, line ->
+                val flags = Regex("""\(\?([a-zA-Z]+)\)""").findAll(line).map { it.groupValues[1] }.toList()
+                if (flags.any { it.contains('U') } || line.contains("UNICODE_CHARACTER_CLASS")) "${f.name}:${i + 1}" else null
+            }
+        }.toList()
+        org.junit.Assert.assertTrue("Drapeaux regex non supportés par Android : $offenders", offenders.isEmpty())
+    }
+}

@@ -13,7 +13,11 @@ data class ParsedChapter(
 )
 
 object ChapterUtils {
-    private val AD_REGEX = Regex("""(?iU)\b(ad|ads|sponsors?|sponsored|sponsoris[ée]e?s?|pubs?|publicit[ée]s?|partenaires?)\b""")
+    // Attention : Android (ICU) refuse le drapeau regex Java « U » (classes Unicode) ; d'où des délimiteurs explicites \p{L}/\p{N}
+    // au lieu de \b, pour que « publicité » ou « sponsorisé » se terminent bien sur une lettre accentuée.
+    private val AD_REGEX = Regex(
+        """(?i)(?<![\p{L}\p{N}])(ad|ads|sponsors?|sponsored|sponsoris[ée]e?s?|pubs?|publicit[ée]s?|partenaires?)(?![\p{L}\p{N}])"""
+    )
 
     /** Spec 06 AC8. */
     fun isAdTitle(title: String): Boolean = AD_REGEX.containsMatchIn(title)
