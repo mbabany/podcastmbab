@@ -1,0 +1,168 @@
+package com.podcastmbab.ui
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavDestination.Companion.hierarchy
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import com.podcastmbab.AppContainer
+import com.podcastmbab.player.PlayerEvent
+import com.podcastmbab.ui.episode.EpisodeScreen
+import com.podcastmbab.ui.library.InboxScreen
+import com.podcastmbab.ui.library.LibraryScreen
+import com.podcastmbab.ui.player.MiniPlayer
+import com.podcastmbab.ui.player.PlayerScreen
+import com.podcastmbab.ui.podcast.PodcastScreen
+import com.podcastmbab.ui.podcast.PodcastSettingsScreen
+import com.podcastmbab.ui.search.FeedPreviewScreen
+import com.podcastmbab.ui.search.SearchScreen
+import com.podcastmbab.ui.settings.SettingsScreen
+import java.net.URLDecoder
+import java.net.URLEncoder
+
+object Routes {
+    const val LIBRARY = "library"
+    const val INBOX = "inbox"
+    const val SEARCH = "search"
+    const val SETTINGS = "settings"
+    const val PLAYER = "player"
+    fun podcast(id: Long) = "podcast/$id"
+    fun podcastSettings(id: Long) = "podcast/$id/settings"
+    fun episode(id: Long) = "episode/$id"
+    fun preview(feedUrl: String, artwork: String?) =
+        "preview?feed=${URLEncoder.encode(feedUrl, "UTF-8")}&art=${URLEncoder.encode(artwork ?: "", "UTF-8")}"
+}
+
+private data class Tab(val route: String, val label: String, val icon: ImageVector)
+
+private val tabs = listOf(
+    Tab(Routes.LIBRARY, "Bibliothèque", Icons.Filled.GridView),
+    Tab(Routes.INBOX, "Nouveautés", Icons.AutoMirrored.Filled.List),
+    Tab(Routes.SEARCH, "Recherche", Icons.Filled.Search),
+    Tab(Routes.SETTINGS, "Réglages", Icons.Filled.Settings),
+)
+
+@Composable
+fun PodcastMbabRoot(container: AppContainer) {
+    val nav = rememberNavController()
+    val backStack by nav.currentBackStackEntryAsState()
+    val route = backStack?.destination?.route
+    val playerState by container.player.state.collectAsStateWithLifecycle()
+    val snackbar = remember { SnackbarHostState() }
+
+    // Événements du service : « Intro sautée · Annuler » (spec 08 AC4)
+    LaunchedEffect(Unit) {
+        container.playback.events.collect { e ->
+            when (e) {
+                is PlayerEvent.IntroSkipped -> {
+                    val r = snackbar.showSnackbar(
+                        "Intro sautée (${(e.toMs - e.fromMs) / 1000} s)", actionLabel = "Annuler",
+                        duration = SnackbarDuration.Short,
+                    )
+                    if (r == SnackbarResult.ActionPerformed) container.player.seekTo(e.fromMs)
+                }
+                is PlayerEvent.OutroSkipped -> snackbar.showSnackbar("Fin d'épisode sautée", duration = SnackbarDuration.Short)
+                is PlayerEvent.Error -> snackbar.showSnackbar(e.message)
+            }
+        }
+    }
+
+    val showChrome = route != Routes.PLAYER
+    Scaffold(
+        snackbarHost = { SnackbarHost(snackbar) },
+        bottomBar = {
+            if (showChrome) Column {
+                MiniPlayer(container, playerState) { nav.navigate(Routes.PLAYER) }
+                NavigationBar {
+                    tabs.forEach { tab ->
+                        NavigationBarItem(
+                            selected = backStack?.destination?.hierarchy?.any { it.route == tab.route } == true,
+                            onClick = {
+                                nav.navigate(tab.route) {
+                                    popUpTo(nav.graph.findStartDestination().id) { saveState = true }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                            },
+                            icon = { Icon(tab.icon, null) },
+                            label = { Text(tab.label) },
+                        )
+                    }
+                }
+            }
+        },
+    ) { padding ->
+        NavHost(nav, startDestination = Routes.LIBRARY, modifier = Modifier.padding(padding)) {
+            composable(Routes.LIBRARY) {
+                LibraryScreen(container, onOpenPodcast = { nav.navigate(Routes.podcast(it)) }, onOpenEpisode = { nav.navigate(Routes.episode(it)) })
+            }
+            composable(Routes.INBOX) {
+                InboxScreen(container, playerState, onOpenEpisode = { nav.navigate(Routes.episode(it)) })
+            }
+            composable(Routes.SEARCH) {
+                SearchScreen(container, onPreview = { feed, art -> nav.navigate(Routes.preview(feed, art)) }, onOpenPodcast = { nav.navigate(Routes.podcast(it)) })
+            }
+            composable(Routes.SETTINGS) { SettingsScreen(container) }
+            composable(
+                "preview?feed={feed}&art={art}",
+                arguments = listOf(navArgument("feed") { type = NavType.StringType }, navArgument("art") { type = NavType.StringType; defaultValue = "" }),
+            ) { entry ->
+                val feed = URLDecoder.decode(entry.arguments?.getString("feed").orEmpty(), "UTF-8")
+                val art = URLDecoder.decode(entry.arguments?.getString("art").orEmpty(), "UTF-8").ifEmpty { null }
+                FeedPreviewScreen(container, feed, art, onBack = { nav.popBackStack() }, onSubscribed = { id ->
+                    nav.navigate(Routes.podcast(id)) { popUpTo(Routes.SEARCH) }
+                })
+            }
+            composable("podcast/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
+                val id = entry.arguments!!.getLong("id")
+                PodcastScreen(
+                    container, id, playerState,
+                    onBack = { nav.popBackStack() },
+                    onOpenEpisode = { nav.navigate(Routes.episode(it)) },
+                    onOpenSettings = { nav.navigate(Routes.podcastSettings(id)) },
+                    onUnsubscribed = { nav.popBackStack() },
+                )
+            }
+            composable("podcast/{id}/settings", arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
+                PodcastSettingsScreen(container, entry.arguments!!.getLong("id"), onBack = { nav.popBackStack() })
+            }
+            composable("episode/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
+                EpisodeScreen(
+                    container, entry.arguments!!.getLong("id"), playerState,
+                    onBack = { nav.popBackStack() },
+                    onOpenPodcast = { nav.navigate(Routes.podcast(it)) },
+                    onOpenPlayer = { nav.navigate(Routes.PLAYER) },
+                )
+            }
+            composable(Routes.PLAYER) {
+                PlayerScreen(container, playerState, onBack = { nav.popBackStack() }, onOpenEpisode = { nav.navigate(Routes.episode(it)) })
+            }
+        }
+    }
+}

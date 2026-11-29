@@ -1,0 +1,105 @@
+package com.podcastmbab.data.repo
+
+import android.content.Context
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.podcastmbab.data.db.PodcastEntity
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+
+/** Spec 07 — réglages globaux. */
+data class Settings(
+    val skipForwardSec: Int = 30,
+    val skipBackSec: Int = 15,
+    val headsetNextPrevAsSkip: Boolean = true,
+    val defaultSpeed: Float = 1.0f,
+    val boostDb: Int = 0,
+    val normalizeVoices: Boolean = false,
+    val rewindOnResumeSec: Int = 3,
+    val skipIntroSec: Int = 0,
+    val skipOutroSec: Int = 0,
+    val autoPlayNext: Boolean = true,
+    val wifiOnlyDownloads: Boolean = true,
+    val autoDeletePlayed: Boolean = true,
+    val refreshIntervalH: Int = 6,
+) {
+    fun speedFor(p: PodcastEntity?) = p?.speedOverride ?: defaultSpeed
+    fun introFor(p: PodcastEntity?) = p?.skipIntroSecOverride ?: skipIntroSec
+    fun outroFor(p: PodcastEntity?) = p?.skipOutroSecOverride ?: skipOutroSec
+
+    companion object {
+        val SKIP_STEPS = listOf(5, 10, 15, 30, 45, 60, 90)
+        val REFRESH_INTERVALS = listOf(1, 3, 6, 12, 24)
+        const val MIN_SPEED = 0.5f
+        const val MAX_SPEED = 3.0f
+        const val MAX_BOOST_DB = 15
+        const val MAX_SKIP_INTRO_OUTRO = 300
+    }
+}
+
+private val Context.dataStore by preferencesDataStore("settings")
+
+class SettingsRepository(private val context: Context) {
+    private object K {
+        val skipForward = intPreferencesKey("skipForwardSec")
+        val skipBack = intPreferencesKey("skipBackSec")
+        val headset = booleanPreferencesKey("headsetNextPrevAsSkip")
+        val speed = floatPreferencesKey("defaultSpeed")
+        val boost = intPreferencesKey("boostDb")
+        val normalize = booleanPreferencesKey("normalizeVoices")
+        val rewind = intPreferencesKey("rewindOnResumeSec")
+        val intro = intPreferencesKey("skipIntroSec")
+        val outro = intPreferencesKey("skipOutroSec")
+        val autoNext = booleanPreferencesKey("autoPlayNext")
+        val wifi = booleanPreferencesKey("wifiOnlyDownloads")
+        val autoDelete = booleanPreferencesKey("autoDeletePlayed")
+        val refresh = intPreferencesKey("refreshIntervalH")
+    }
+
+    val settings: Flow<Settings> = context.dataStore.data.map { it.toSettings() }
+
+    suspend fun current(): Settings = settings.first()
+
+    private fun Preferences.toSettings(): Settings {
+        val d = Settings()
+        return Settings(
+            skipForwardSec = this[K.skipForward] ?: d.skipForwardSec,
+            skipBackSec = this[K.skipBack] ?: d.skipBackSec,
+            headsetNextPrevAsSkip = this[K.headset] ?: d.headsetNextPrevAsSkip,
+            defaultSpeed = this[K.speed] ?: d.defaultSpeed,
+            boostDb = this[K.boost] ?: d.boostDb,
+            normalizeVoices = this[K.normalize] ?: d.normalizeVoices,
+            rewindOnResumeSec = this[K.rewind] ?: d.rewindOnResumeSec,
+            skipIntroSec = this[K.intro] ?: d.skipIntroSec,
+            skipOutroSec = this[K.outro] ?: d.skipOutroSec,
+            autoPlayNext = this[K.autoNext] ?: d.autoPlayNext,
+            wifiOnlyDownloads = this[K.wifi] ?: d.wifiOnlyDownloads,
+            autoDeletePlayed = this[K.autoDelete] ?: d.autoDeletePlayed,
+            refreshIntervalH = this[K.refresh] ?: d.refreshIntervalH,
+        )
+    }
+
+    suspend fun update(transform: (Settings) -> Settings) {
+        context.dataStore.edit { prefs ->
+            val s = transform(prefs.toSettings())
+            prefs[K.skipForward] = s.skipForwardSec.coerceIn(5, 90)
+            prefs[K.skipBack] = s.skipBackSec.coerceIn(5, 90)
+            prefs[K.headset] = s.headsetNextPrevAsSkip
+            prefs[K.speed] = s.defaultSpeed.coerceIn(Settings.MIN_SPEED, Settings.MAX_SPEED)
+            prefs[K.boost] = s.boostDb.coerceIn(0, Settings.MAX_BOOST_DB)
+            prefs[K.normalize] = s.normalizeVoices
+            prefs[K.rewind] = s.rewindOnResumeSec.coerceIn(0, 10)
+            prefs[K.intro] = s.skipIntroSec.coerceIn(0, Settings.MAX_SKIP_INTRO_OUTRO)
+            prefs[K.outro] = s.skipOutroSec.coerceIn(0, Settings.MAX_SKIP_INTRO_OUTRO)
+            prefs[K.autoNext] = s.autoPlayNext
+            prefs[K.wifi] = s.wifiOnlyDownloads
+            prefs[K.autoDelete] = s.autoDeletePlayed
+            prefs[K.refresh] = s.refreshIntervalH
+        }
+    }
+}

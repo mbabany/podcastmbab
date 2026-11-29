@@ -1,0 +1,124 @@
+package com.podcastmbab.data.db
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Transaction
+import androidx.room.Update
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface PodcastDao {
+    @Query("SELECT * FROM podcast ORDER BY title COLLATE NOCASE")
+    fun observeAll(): Flow<List<PodcastEntity>>
+
+    @Query("SELECT * FROM podcast")
+    suspend fun getAll(): List<PodcastEntity>
+
+    @Query("SELECT * FROM podcast WHERE id = :id")
+    fun observe(id: Long): Flow<PodcastEntity?>
+
+    @Query("SELECT * FROM podcast WHERE id = :id")
+    suspend fun get(id: Long): PodcastEntity?
+
+    @Query("SELECT * FROM podcast WHERE feedUrl = :feedUrl")
+    suspend fun getByFeed(feedUrl: String): PodcastEntity?
+
+    @Query("SELECT feedUrl FROM podcast")
+    fun observeFeedUrls(): Flow<List<String>>
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insert(p: PodcastEntity): Long
+
+    @Update
+    suspend fun update(p: PodcastEntity)
+
+    @Query("DELETE FROM podcast WHERE id = :id")
+    suspend fun delete(id: Long)
+}
+
+@Dao
+interface EpisodeDao {
+    @Query("SELECT * FROM episode WHERE podcastId = :podcastId ORDER BY pubDate DESC")
+    fun observeForPodcast(podcastId: Long): Flow<List<EpisodeEntity>>
+
+    @Transaction
+    @Query("SELECT * FROM episode ORDER BY pubDate DESC LIMIT :limit")
+    fun observeLatest(limit: Int = 200): Flow<List<EpisodeWithPodcast>>
+
+    @Transaction
+    @Query("SELECT * FROM episode WHERE positionMs > 0 AND completed = 0 ORDER BY lastPlayedAt DESC")
+    fun observeInProgress(): Flow<List<EpisodeWithPodcast>>
+
+    @Transaction
+    @Query("SELECT * FROM episode WHERE id = :id")
+    fun observeWithPodcast(id: Long): Flow<EpisodeWithPodcast?>
+
+    @Transaction
+    @Query("SELECT * FROM episode WHERE id = :id")
+    suspend fun getWithPodcast(id: Long): EpisodeWithPodcast?
+
+    @Query("SELECT * FROM episode WHERE id = :id")
+    suspend fun get(id: Long): EpisodeEntity?
+
+    @Query("SELECT * FROM episode WHERE podcastId = :podcastId")
+    suspend fun getForPodcast(podcastId: Long): List<EpisodeEntity>
+
+    @Query("SELECT * FROM episode WHERE podcastId = :podcastId AND guid = :guid")
+    suspend fun getByGuid(podcastId: Long, guid: String): EpisodeEntity?
+
+    @Query("SELECT * FROM episode WHERE completed = 1 AND localPath IS NOT NULL AND playedAt < :before")
+    suspend fun getCompletedDownloadedBefore(before: Long): List<EpisodeEntity>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insert(e: EpisodeEntity): Long
+
+    /** Mise à jour des métadonnées issues du flux sans toucher l'état de lecture / téléchargement (spec 03 AC2). */
+    @Query(
+        """UPDATE episode SET title = :title, description = :description, pubDate = :pubDate,
+           durationMs = CASE WHEN :durationMs > 0 THEN :durationMs ELSE durationMs END,
+           audioUrl = :audioUrl, chaptersUrl = :chaptersUrl, imageUrl = :imageUrl
+           WHERE id = :id"""
+    )
+    suspend fun updateFeedFields(
+        id: Long, title: String, description: String, pubDate: Long, durationMs: Long,
+        audioUrl: String, chaptersUrl: String?, imageUrl: String?,
+    )
+
+    @Query("UPDATE episode SET positionMs = :positionMs, lastPlayedAt = :now WHERE id = :id")
+    suspend fun updatePosition(id: Long, positionMs: Long, now: Long = System.currentTimeMillis())
+
+    @Query("UPDATE episode SET completed = :completed, playedAt = :playedAt, positionMs = CASE WHEN :completed THEN 0 ELSE positionMs END WHERE id = :id")
+    suspend fun setCompleted(id: Long, completed: Boolean, playedAt: Long? = if (completed) System.currentTimeMillis() else null)
+
+    @Query("UPDATE episode SET durationMs = :durationMs WHERE id = :id AND durationMs != :durationMs")
+    suspend fun updateDuration(id: Long, durationMs: Long)
+
+    @Query("UPDATE episode SET downloadState = :state, downloadProgress = :progress, localPath = :localPath WHERE id = :id")
+    suspend fun updateDownload(id: Long, state: DownloadState, progress: Int, localPath: String?)
+
+    @Query("UPDATE episode SET downloadProgress = :progress, downloadState = 'RUNNING' WHERE id = :id")
+    suspend fun updateDownloadProgress(id: Long, progress: Int)
+}
+
+@Dao
+interface ChapterDao {
+    @Query("SELECT * FROM chapter WHERE episodeId = :episodeId ORDER BY idx")
+    fun observe(episodeId: Long): Flow<List<ChapterEntity>>
+
+    @Query("SELECT * FROM chapter WHERE episodeId = :episodeId ORDER BY idx")
+    suspend fun get(episodeId: Long): List<ChapterEntity>
+
+    @Query("DELETE FROM chapter WHERE episodeId = :episodeId")
+    suspend fun deleteFor(episodeId: Long)
+
+    @Insert
+    suspend fun insertAll(chapters: List<ChapterEntity>)
+
+    @Transaction
+    suspend fun replace(episodeId: Long, chapters: List<ChapterEntity>) {
+        deleteFor(episodeId)
+        insertAll(chapters)
+    }
+}

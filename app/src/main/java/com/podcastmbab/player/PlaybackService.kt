@@ -1,0 +1,394 @@
+package com.podcastmbab.player
+
+import android.app.PendingIntent
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.SystemClock
+import android.view.KeyEvent
+import androidx.annotation.OptIn
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.ForwardingPlayer
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.CommandButton
+import androidx.media3.session.MediaSession
+import androidx.media3.session.MediaSessionService
+import com.google.common.util.concurrent.ListenableFuture
+import com.podcastmbab.MainActivity
+import com.podcastmbab.PodcastMbabApp
+import com.podcastmbab.data.db.EpisodeEntity
+import com.podcastmbab.data.db.PodcastEntity
+import com.podcastmbab.data.repo.Settings
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.guava.future
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import java.io.File
+
+/**
+ * Spec 05 — lecture en arrière-plan. Le service est la source de vérité de la position (décision D2)
+ * et applique les sauts automatiques (D3).
+ */
+@OptIn(UnstableApi::class)
+class PlaybackService : MediaSessionService() {
+
+    private val scope = MainScope()
+    private val container get() = (application as PodcastMbabApp).container
+    private val episodeDao get() = container.db.episodeDao()
+
+    private lateinit var exo: ExoPlayer
+    private lateinit var player: Player
+    private var session: MediaSession? = null
+    private val effects = AudioEffects()
+
+    private var settings = Settings()
+    private var currentEpisode: EpisodeEntity? = null
+    private var currentPodcast: PodcastEntity? = null
+    private var podcastJob: Job? = null
+
+    /** mediaId dont la position de départ a déjà été calculée dans onSetMediaItems. */
+    private var resolvedStartFor: String? = null
+    private var lastKnownPositionMs = 0L
+    private var lastSavedAt = 0L
+    private var msPlayedSinceUserSeek = Long.MAX_VALUE / 2
+    private var outroHandledFor: Long? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        exo = ExoPlayer.Builder(this)
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA)
+                    .setContentType(C.AUDIO_CONTENT_TYPE_SPEECH)
+                    .build(),
+                /* handleAudioFocus = */ true,
+            )
+            .setHandleAudioBecomingNoisy(true) // AC7
+            .setWakeMode(C.WAKE_MODE_NETWORK)
+            .build()
+
+        player = object : ForwardingPlayer(exo) {
+            override fun seekForward() = skipBy(settings.skipForwardSec * 1000L)
+            override fun seekBack() = skipBy(-settings.skipBackSec * 1000L)
+            override fun getSeekForwardIncrement() = settings.skipForwardSec * 1000L
+            override fun getSeekBackIncrement() = settings.skipBackSec * 1000L
+        }
+
+        val sessionActivity = PendingIntent.getActivity(
+            this, 0, Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        session = MediaSession.Builder(this, player)
+            .setCallback(SessionCallback())
+            .setSessionActivity(sessionActivity)
+            .setCustomLayout(
+                listOf(
+                    CommandButton.Builder(CommandButton.ICON_SKIP_BACK)
+                        .setPlayerCommand(Player.COMMAND_SEEK_BACK)
+                        .setDisplayName("Reculer")
+                        .build(),
+                    CommandButton.Builder(CommandButton.ICON_SKIP_FORWARD)
+                        .setPlayerCommand(Player.COMMAND_SEEK_FORWARD)
+                        .setDisplayName("Avancer")
+                        .build(),
+                )
+            )
+            .build()
+
+        exo.addListener(PlayerListener())
+        effects.attach(exo.audioSessionId)
+
+        scope.launch {
+            container.settings.settings.collect { s ->
+                settings = s
+                effects.update(s.boostDb, s.normalizeVoices)
+                updatePauseAtEnd()
+                applySpeed()
+            }
+        }
+        scope.launch { container.playback.sleepTimer.collect { updatePauseAtEnd() } }
+        scope.launch {
+            while (isActive) {
+                delay(TICK_MS)
+                tick()
+            }
+        }
+    }
+
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        saveNow()
+        super.onTaskRemoved(rootIntent)
+    }
+
+    override fun onDestroy() {
+        runBlocking { saveNowSuspend() }
+        effects.release()
+        session?.release()
+        session = null
+        exo.release()
+        scope.cancel()
+        super.onDestroy()
+    }
+
+    // ---------------------------------------------------------------- Actions
+
+    private fun skipBy(deltaMs: Long) {
+        val dur = exo.duration.takeIf { it != C.TIME_UNSET } ?: 0
+        exo.seekTo(SkipEngine.seekBy(exo.currentPosition, deltaMs, dur))
+    }
+
+    private fun applySpeed() {
+        val speed = settings.speedFor(currentPodcast)
+        if (exo.playbackParameters.speed != speed) exo.setPlaybackSpeed(speed)
+    }
+
+    private fun updatePauseAtEnd() {
+        exo.pauseAtEndOfMediaItems = !settings.autoPlayNext || container.playback.sleepTimer.value?.endOfEpisode == true
+    }
+
+    private fun tick() {
+        val ep = currentEpisode ?: return
+        if (exo.currentMediaItem?.mediaId != ep.id.toString()) return
+        val pos = exo.currentPosition
+        lastKnownPositionMs = pos
+        if (exo.isPlaying) msPlayedSinceUserSeek += TICK_MS
+
+        // Reprise : sauvegarde toutes les 5 s (spec 05 AC2)
+        if (exo.isPlaying && SystemClock.elapsedRealtime() - lastSavedAt >= SAVE_EVERY_MS) saveNow()
+
+        // Outro (spec 08)
+        val dur = exo.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: ep.durationMs
+        val outroMs = settings.outroFor(currentPodcast) * 1000L
+        if (exo.isPlaying && outroHandledFor != ep.id &&
+            SkipEngine.shouldSkipOutro(pos, dur, outroMs, msPlayedSinceUserSeek)
+        ) {
+            outroHandledFor = ep.id
+            container.playback.emit(PlayerEvent.OutroSkipped(ep.id))
+            finishCurrent(ep)
+        }
+
+        // Minuterie de sommeil
+        val timer = container.playback.sleepTimer.value
+        if (timer?.endsAtElapsedMs != null && SystemClock.elapsedRealtime() >= timer.endsAtElapsedMs) {
+            exo.pause()
+            container.playback.setSleepTimer(null)
+        }
+    }
+
+    private fun finishCurrent(ep: EpisodeEntity) {
+        scope.launch { episodeDao.setCompleted(ep.id, true) }
+        val stopForTimer = container.playback.sleepTimer.value?.endOfEpisode == true
+        if (stopForTimer) container.playback.setSleepTimer(null)
+        if (settings.autoPlayNext && !stopForTimer && exo.hasNextMediaItem()) {
+            exo.seekToNextMediaItem()
+        } else {
+            exo.pause()
+            exo.seekTo(0)
+        }
+    }
+
+    private fun saveNow() { scope.launch { saveNowSuspend() } }
+
+    private suspend fun saveNowSuspend() {
+        val ep = currentEpisode ?: return
+        val pos = if (exo.currentMediaItem?.mediaId == ep.id.toString()) exo.currentPosition else lastKnownPositionMs
+        savePosition(ep, pos)
+    }
+
+    private suspend fun savePosition(ep: EpisodeEntity, pos: Long) {
+        lastSavedAt = SystemClock.elapsedRealtime()
+        val dur = exo.duration.takeIf { it != C.TIME_UNSET && it > 0 && exo.currentMediaItem?.mediaId == ep.id.toString() } ?: ep.durationMs
+        if (SkipEngine.isCompleted(pos, dur)) {
+            if (!ep.completed) episodeDao.setCompleted(ep.id, true)
+        } else if (pos > 0) {
+            episodeDao.updatePosition(ep.id, pos)
+        }
+    }
+
+    private suspend fun computeStart(ep: EpisodeEntity, podcast: PodcastEntity?, explicitStartMs: Long?): SkipEngine.StartDecision {
+        val s = container.settings.current()
+        return SkipEngine.startPosition(
+            savedPositionMs = ep.positionMs,
+            completed = ep.completed,
+            durationMs = ep.durationMs,
+            introMs = s.introFor(podcast) * 1000L,
+            explicitStartMs = explicitStartMs,
+            pausedForMs = if (ep.lastPlayedAt > 0) System.currentTimeMillis() - ep.lastPlayedAt else 0,
+            rewindOnResumeMs = s.rewindOnResumeSec * 1000L,
+        )
+    }
+
+    private suspend fun resolveItem(mediaId: String): MediaItem? {
+        val id = mediaId.toLongOrNull() ?: return null
+        val ewp = episodeDao.getWithPodcast(id) ?: return null
+        val ep = ewp.episode
+        val uri = ep.localPath?.let(::File)?.takeIf { it.exists() }?.let(Uri::fromFile) ?: Uri.parse(ep.audioUrl)
+        val artwork = (ep.imageUrl ?: ewp.podcast.artworkUrl)?.let(Uri::parse)
+        return MediaItem.Builder()
+            .setMediaId(mediaId)
+            .setUri(uri)
+            .setMediaMetadata(
+                MediaMetadata.Builder()
+                    .setTitle(ep.title)
+                    .setArtist(ewp.podcast.title)
+                    .setAlbumTitle(ewp.podcast.title)
+                    .setArtworkUri(artwork)
+                    .setIsPlayable(true)
+                    .setIsBrowsable(false)
+                    .setMediaType(MediaMetadata.MEDIA_TYPE_PODCAST_EPISODE)
+                    .build()
+            )
+            .build()
+    }
+
+    private fun onEpisodeChanged(item: MediaItem?) {
+        val id = item?.mediaId?.toLongOrNull()
+        outroHandledFor = null
+        msPlayedSinceUserSeek = Long.MAX_VALUE / 2
+        podcastJob?.cancel()
+        if (id == null) { currentEpisode = null; currentPodcast = null; return }
+        val needsStart = item.mediaId != resolvedStartFor
+        resolvedStartFor = null
+        podcastJob = scope.launch {
+            val ewp = episodeDao.getWithPodcast(id) ?: return@launch
+            currentEpisode = ewp.episode
+            currentPodcast = ewp.podcast
+            applySpeed()
+            if (needsStart) {
+                // Transition automatique dans la file : on applique reprise / saut d'intro ici.
+                val d = computeStart(ewp.episode, ewp.podcast, null)
+                if (d.positionMs > 0) exo.seekTo(d.positionMs)
+                d.introSkippedFromMs?.let { container.playback.emit(PlayerEvent.IntroSkipped(id, it, d.positionMs)) }
+            }
+            launch { runCatching { container.chapters.ensureChapters(ewp.episode) } }
+            // Mises à jour (vitesse par podcast, chemin local…)
+            container.db.podcastDao().observe(ewp.podcast.id).collectLatest { p ->
+                currentPodcast = p
+                applySpeed()
+                currentEpisode = episodeDao.get(id) ?: currentEpisode
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- Listeners
+
+    private inner class PlayerListener : Player.Listener {
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            val previous = currentEpisode
+            if (previous != null && previous.id.toString() != mediaItem?.mediaId) {
+                val prevPos = lastKnownPositionMs
+                scope.launch {
+                    if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) episodeDao.setCompleted(previous.id, true)
+                    else savePosition(previous, prevPos)
+                }
+            }
+            onEpisodeChanged(mediaItem)
+        }
+
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (!isPlaying) saveNow() // AC1
+        }
+
+        override fun onPlaybackStateChanged(state: Int) {
+            val ep = currentEpisode ?: return
+            when (state) {
+                Player.STATE_READY -> {
+                    val d = exo.duration
+                    if (d != C.TIME_UNSET && d > 0 && kotlin.math.abs(d - ep.durationMs) > 1000) {
+                        scope.launch { episodeDao.updateDuration(ep.id, d) }
+                    }
+                }
+                Player.STATE_ENDED -> {
+                    scope.launch { episodeDao.setCompleted(ep.id, true) }
+                    if (container.playback.sleepTimer.value?.endOfEpisode == true) container.playback.setSleepTimer(null)
+                }
+            }
+        }
+
+        override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) {
+            if (reason == Player.DISCONTINUITY_REASON_SEEK) {
+                msPlayedSinceUserSeek = 0
+                lastKnownPositionMs = new.positionMs
+            }
+        }
+
+        override fun onAudioSessionIdChanged(audioSessionId: Int) = effects.attach(audioSessionId)
+
+        override fun onPlayerError(error: PlaybackException) {
+            container.playback.emit(PlayerEvent.Error(error.localizedMessage ?: "Erreur de lecture"))
+        }
+    }
+
+    private inner class SessionCallback : MediaSession.Callback {
+        override fun onAddMediaItems(
+            mediaSession: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            mediaItems: MutableList<MediaItem>,
+        ): ListenableFuture<MutableList<MediaItem>> = scope.future {
+            mediaItems.mapNotNull { resolveItem(it.mediaId) }.toMutableList()
+        }
+
+        override fun onSetMediaItems(
+            mediaSession: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            mediaItems: MutableList<MediaItem>,
+            startIndex: Int,
+            startPositionMs: Long,
+        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> = scope.future {
+            val resolved = mediaItems.mapNotNull { resolveItem(it.mediaId) }
+            val idx = if (startIndex == C.INDEX_UNSET) 0 else startIndex.coerceIn(0, maxOf(0, resolved.size - 1))
+            val first = resolved.getOrNull(idx)
+            val ewp = first?.mediaId?.toLongOrNull()?.let { episodeDao.getWithPodcast(it) }
+            var start = if (startPositionMs == C.TIME_UNSET) 0L else startPositionMs
+            if (first != null && ewp != null) {
+                val explicit = startPositionMs.takeIf { it != C.TIME_UNSET }
+                val d = computeStart(ewp.episode, ewp.podcast, explicit)
+                start = d.positionMs
+                resolvedStartFor = first.mediaId
+                d.introSkippedFromMs?.let {
+                    container.playback.emit(PlayerEvent.IntroSkipped(ewp.episode.id, it, d.positionMs))
+                }
+            }
+            MediaSession.MediaItemsWithStartPosition(resolved, idx, start)
+        }
+
+        /** Boutons « suivant / précédent » des écouteurs = avancer / reculer (spec 05, réglable). */
+        override fun onMediaButtonEvent(
+            session: MediaSession,
+            controllerInfo: MediaSession.ControllerInfo,
+            intent: Intent,
+        ): Boolean {
+            if (!settings.headsetNextPrevAsSkip) return false
+            val event: KeyEvent = (if (Build.VERSION.SDK_INT >= 33) {
+                intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT, KeyEvent::class.java)
+            } else {
+                @Suppress("DEPRECATION") intent.getParcelableExtra<KeyEvent>(Intent.EXTRA_KEY_EVENT)
+            }) ?: return false
+            val delta = when (event.keyCode) {
+                KeyEvent.KEYCODE_MEDIA_NEXT -> settings.skipForwardSec * 1000L
+                KeyEvent.KEYCODE_MEDIA_PREVIOUS -> -settings.skipBackSec * 1000L
+                else -> return false
+            }
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) skipBy(delta)
+            return true
+        }
+    }
+
+    private companion object {
+        const val TICK_MS = 250L
+        const val SAVE_EVERY_MS = 5_000L
+    }
+}

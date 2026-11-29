@@ -1,0 +1,44 @@
+# 03 — Abonnements & bibliothèque
+
+## Objectif
+Gérer les podcasts suivis et leurs épisodes, toujours à jour.
+
+## User stories
+- Je vois tous mes podcasts sous forme de grille.
+- J'ouvre un podcast et vois ses épisodes, du plus récent au plus ancien, avec leur état.
+- Je tire vers le bas pour rafraîchir.
+- Je vois un fil « Nouveaux épisodes » de tous mes abonnements.
+
+## Comportement
+- **Parsing RSS** (`RssParser`) : `channel/title`, `itunes:author`, `itunes:image@href` | `image/url`, `description`;
+  par `item` : `guid` (sinon `enclosure@url`), `title`, `description` | `content:encoded` (le plus long), `pubDate` (RFC 822), `itunes:duration` (`HH:MM:SS`, `MM:SS` ou secondes), `enclosure@url`, `itunes:image@href`, `podcast:chapters@url`.
+- **Rafraîchissement** : manuel (pull-to-refresh) et périodique (`RefreshWorker`, 6 h, réseau requis). Upsert par `(podcastId, guid)` ; on ne touche jamais `positionMs`, `completed`, `downloadState` existants.
+- **États d'épisode** : Nouveau (jamais joué), En cours (barre de progression + temps restant), Terminé (grisé, ✓), Téléchargé (icône ⬇︎ pleine).
+- **Actions sur un épisode** : Lire, Télécharger / Supprimer le téléchargement, Marquer lu / non lu, Ouvrir le détail.
+- **Désabonnement** : confirmation, supprime podcast, épisodes, chapitres, segments et fichiers téléchargés.
+
+## Cas limites
+- Épisode sans enclosure → ignoré.
+- Dates invalides → `pubDate = 0`, trié en fin.
+- Flux qui change de `guid` pour tous les épisodes → doublons possibles, acceptés en v1.
+- Redirection HTTP 301 permanente du flux → mise à jour de `feedUrl`.
+
+## Écrans
+```
+Bibliothèque                 Podcast
+┌──────────────────────┐     ┌──────────────────────────────┐
+│ ▣  ▣  ▣              │     │ ▣ Le Code a changé           │
+│ ▣  ▣  ▣              │     │   France Inter  [⚙] [Désab.] │
+│                      │     ├──────────────────────────────┤
+│ [Biblio][Nouveaux][⚙]│     │ 12 nov · 48 min      ⬇  ▶    │
+└──────────────────────┘     │ Titre épisode                │
+                             │ ▓▓▓▓░░░░ 22 min restantes    │
+                             └──────────────────────────────┘
+```
+
+## Critères d'acceptation
+- **AC1** Le parseur extrait correctement titre, audio, durée (3 formats), date et `podcast:chapters` d'un flux d'exemple.
+- **AC2** Un rafraîchissement n'écrase pas la position ni l'état de téléchargement.
+- **AC3** Les épisodes sont triés par date décroissante.
+- **AC4** Le désabonnement supprime aussi les fichiers téléchargés.
+- **AC5** Le rafraîchissement périodique ajoute les nouveaux épisodes sans action utilisateur.

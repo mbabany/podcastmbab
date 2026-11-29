@@ -1,0 +1,130 @@
+package com.podcastmbab.ui.library
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
+import com.podcastmbab.AppContainer
+import com.podcastmbab.player.PlayerUiState
+import com.podcastmbab.ui.Format
+import com.podcastmbab.ui.components.Artwork
+import com.podcastmbab.ui.components.CenteredMessage
+import com.podcastmbab.ui.components.EpisodeRow
+import kotlinx.coroutines.launch
+
+/** Spec 03 — grille des abonnements + « Reprendre ». */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun LibraryScreen(container: AppContainer, onOpenPodcast: (Long) -> Unit, onOpenEpisode: (Long) -> Unit) {
+    val podcasts by remember { container.podcasts.observeSubscriptions() }.collectAsStateWithLifecycle(emptyList())
+    val inProgress by remember { container.podcasts.observeInProgress() }.collectAsStateWithLifecycle(emptyList())
+    var refreshing by remember { mutableStateOf(false) }
+
+    PullToRefreshBox(
+        isRefreshing = refreshing,
+        onRefresh = {
+            refreshing = true
+            container.appScope.launch { container.podcasts.refreshAll(); refreshing = false }
+        },
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        LazyVerticalGrid(GridCells.Adaptive(110.dp), Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp)) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Text("Bibliothèque", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(4.dp, 8.dp))
+            }
+            if (inProgress.isNotEmpty()) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Column {
+                        Text("Reprendre", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(4.dp))
+                        LazyRow {
+                            items(inProgress.take(10), key = { it.episode.id }) { ewp ->
+                                Column(
+                                    Modifier.width(140.dp).padding(4.dp).clickable { onOpenEpisode(ewp.episode.id) },
+                                ) {
+                                    Artwork(ewp.episode.imageUrl ?: ewp.podcast.artworkUrl, 132.dp)
+                                    Text(ewp.episode.title, style = MaterialTheme.typography.labelMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    Text(
+                                        "${Format.minutes(ewp.episode.durationMs - ewp.episode.positionMs)} restantes",
+                                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if (podcasts.isEmpty()) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    CenteredMessage("Aucun abonnement. Utilisez l'onglet Recherche pour trouver des podcasts.")
+                }
+            }
+            items(podcasts, key = { it.id }) { p ->
+                Column(Modifier.padding(4.dp).clickable { onOpenPodcast(p.id) }) {
+                    AsyncImage(
+                        model = p.artworkUrl, contentDescription = p.title, contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(10.dp)),
+                    )
+                    Text(p.title, style = MaterialTheme.typography.labelMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+    }
+}
+
+/** Fil « Nouveautés » : derniers épisodes de tous les abonnements. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun InboxScreen(container: AppContainer, playerState: PlayerUiState, onOpenEpisode: (Long) -> Unit) {
+    val episodes by remember { container.podcasts.observeLatest() }.collectAsStateWithLifecycle(emptyList())
+    var refreshing by remember { mutableStateOf(false) }
+    PullToRefreshBox(
+        isRefreshing = refreshing,
+        onRefresh = {
+            refreshing = true
+            container.appScope.launch { container.podcasts.refreshAll(); refreshing = false }
+        },
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        LazyColumn(Modifier.fillMaxSize()) {
+            item { Text("Nouveautés", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(16.dp)) }
+            if (episodes.isEmpty()) item { CenteredMessage("Rien pour l'instant.") }
+            items(episodes, key = { it.episode.id }) { ewp ->
+                EpisodeRow(
+                    container, ewp.episode, ewp.podcast,
+                    isCurrent = playerState.episodeId == ewp.episode.id,
+                    isPlaying = playerState.isPlaying,
+                    onOpen = { onOpenEpisode(ewp.episode.id) },
+                )
+            }
+        }
+    }
+}
