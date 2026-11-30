@@ -91,4 +91,19 @@ class MigrationTest {
             assertEquals(777L, c.getLong(0)); assertEquals("DONE", c.getString(1)); assertEquals(true, c.isNull(2)); assertEquals(0, c.getInt(3))
         }
     }
+
+    @Test fun migrate5To6CreatesAnalysisLog() {
+        helper.createDatabase("mig6.db", 5).apply {
+            execSQL("INSERT INTO podcast (id, feedUrl, title, author, description, subscribedAt, lastRefreshAt, autoDownload, adInitState) VALUES (1, 'https://x/feed', 'Pod', '', '', 0, 0, 0, 1)")
+            execSQL(
+                "INSERT INTO episode (id, podcastId, guid, title, description, pubDate, durationMs, audioUrl, positionMs, lastPlayedAt, completed, downloadState, downloadProgress, isNew, inInbox, analysisKeptAt, adAnalysis, streamComplete, streamAt) " +
+                    "VALUES (10, 1, 'a', 'Ep', '', 0, 0, 'https://x/a.mp3', 55, 0, 0, 'NONE', 0, 0, 0, 0, 'DONE', 0, 0)"
+            )
+            close()
+        }
+        val db = helper.runMigrationsAndValidate("mig6.db", 6, true, AppDatabase.MIGRATION_5_6)
+        db.execSQL("INSERT INTO ad_analysis_log (episodeId, at, kind, host, cleanVersion, compared, daiZones, newFingerprints, libraryMatches, adMs, compareBytes, tookMs) VALUES (10, 1, 'download', 'megaphone', 0, 1, 4, 0, 0, 197000, 114000000, 900)")
+        db.query("SELECT positionMs FROM episode WHERE id = 10").use { c -> c.moveToFirst(); assertEquals(55L, c.getLong(0)) }
+        db.query("SELECT COUNT(*) FROM ad_analysis_log").use { c -> c.moveToFirst(); assertEquals(1, c.getInt(0)) }
+    }
 }

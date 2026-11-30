@@ -25,7 +25,7 @@ class AppContainer(context: Context) {
     /** Spec 09 — streaming analysé : capture de la version jouée, analysée pendant l'écoute. */
     val streams = com.podcastmbab.player.StreamCaptures(context, db, settings).apply {
         onProgress = { id, file, complete ->
-            if (complete) ads.analyze(id, allowCompare = ads.compareAllowedNow()) { player.state.value.episodeId }
+            if (complete) ads.analyze(id, allowCompare = ads.compareAllowedNow(), kind = "stream") { player.state.value.episodeId }
             else ads.matchPartial(id, file)
         }
         onEvict = { id, file -> downloads.keepStreamForAnalysis(id, file) }

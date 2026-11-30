@@ -23,14 +23,15 @@ Toutes les insertions observées conservent les trames MP3 de l'émission **à l
 ## Étape 2 — Comparaison de deux téléchargements (v0.5)
 - Après chaque téléchargement, pour les hébergeurs sans version propre connue (Megaphone, Art19…) : second téléchargement avec un autre User-Agent et sans cookies. Autorisé en données mobiles par défaut (réglage « Autoriser en données mobiles »), désactivable (« Comparer avec un second téléchargement »).
 - Les deux fichiers sont découpés en trames MP3, avec l'empreinte de chaque trame hors en-tête. On cherche les blocs communs par k-grammes de 8 trames, puis on garde une chaîne croissante de blocs.
-- Une zone d'un fichier sans équivalent dans l'autre est une pub. **On ignore les zones de moins de 3 s présentes des deux côtés avec la même durée** : ce sont des artefacts de jonction (vu sur Megaphone).
+- Une zone d'un fichier sans équivalent dans l'autre est une pub **si elle fait au moins 10 s**. En dessous, ce sont des artefacts de jonction : petites différences au point de collage, présentes des deux côtés, jusqu'à 3,4 s mesurés sur Bill Simmons. En v0.6.0, le seuil de 3 s faisait sauter ces artefacts « de 4 s » à la place des pubs.
+- La seconde version est demandée avec le User-Agent d'Apple Podcasts : sur Bill Simmons, c'est la paire (app, Apple) qui révèle le plus de pubs différentes. Megaphone sert en grande partie les mêmes pubs à une même IP, et la bibliothèque rattrape le reste (blocs de 23 à 51 s retrouvés entre deux épisodes).
 - Le fichier gardé est le plus court, sauf si l'épisode est déjà entamé ou en lecture (positions sauvegardées). Ses zones de pub deviennent des segments `dai` (confiance 0,9 : saut automatique), et toutes les zones (des deux versions) entrent dans la bibliothèque comme pubs confirmées.
 - Contrôle : contenu commun proche de `itunes:duration`, sinon des pubs communes restent probablement (étape 3).
 
 ## Étape 3 — Bibliothèque d'empreintes (v0.5)
 - Les blocs de 3 s ou plus **identiques entre deux épisodes différents** du même podcast, ou entre podcasts, sont des candidats : pubs répétées ou génériques.
 - Chaque bloc est stocké sous la forme de la suite des empreintes de ses trames (`ad_fingerprint` : podcastId?, empreintes, durée, statut), quelques Ko.
-- Statut : `ad` (confirmé ou appris), `jingle` (à garder, jamais sauté), `unknown` (à confirmer). **Par défaut, un bloc commun de 30 s ou plus est une pub (`ad`, sautée automatiquement) et un bloc de moins de 30 s un générique (`jingle`, gardé)** ; l'utilisateur peut inverser (« Garder » / « C'est une pub »). `unknown` reste réservé aux détections futures (transcription, spec 10). Réponse « C'est une pub » / « Garder » depuis le lecteur, la page d'épisode ou la bibliothèque ; elle s'applique à tous les épisodes.
+- Statut : `ad` (confirmé ou appris), `jingle` (à garder, jamais sauté), `unknown` (à confirmer). **Par défaut, un bloc commun de 20 s ou plus est une pub (`ad`, sautée automatiquement) et un bloc plus court un générique (`jingle`, gardé)**. Le seuil est réglable de 5 à 90 s (`sharedAdMinSec`). Il valait 30 s en v0.5.1, mais les spots Ringer mesurés font 23 à 29 s ; l'utilisateur peut inverser (« Garder » / « C'est une pub »). `unknown` reste réservé aux détections futures (transcription, spec 10). Réponse « C'est une pub » / « Garder » depuis le lecteur, la page d'épisode ou la bibliothèque ; elle s'applique à tous les épisodes.
 - **Corbeille d'analyse** : supprimer un téléchargement le déplace dans `filesDir/analysis/` (caché), au plus 2 par podcast (les plus anciens sont effacés). Les empreintes de trames (`filesDir/frames/`, ~300 Ko/h) sont gardées pour tous les épisodes analysés. « Vider la corbeille » (Bibliothèque de pubs) supprime définitivement les fichiers audio ; « Réinitialiser » oublie la bibliothèque.
 - **Initialisation à l'abonnement** : l'app demande « Analyser les pubs de ce podcast ? ». Si oui : téléchargement des 3 derniers épisodes en corbeille d'analyse, empreintes, blocs communs. Les épisodes déjà téléchargés avant la v0.5 sont analysés au démarrage.
 - Ensuite, un seul téléchargement suffit : chaque épisode téléchargé est comparé à la bibliothèque, et les correspondances `ad` deviennent des segments `fingerprint`.
@@ -65,6 +66,14 @@ Toutes les insertions observées conservent les trames MP3 de l'émission **à l
 - **Marquage manuel** : menu ⋮ du lecteur › « Marquer une pub » (Début ici / Fin ici, ajustement ±5 s). Un segment manuel alimente la bibliothèque d'empreintes.
 - Barre de progression : segments colorés (orange = automatique, pointillé = à confirmer). Liste des segments de l'épisode : début, fin, source, confiance, interrupteur, supprimer.
 
+## Onglet Analyses (v0.6.1)
+Sixième onglet de la barre du bas (seul le libellé de l'onglet actif s'affiche).
+- **En cours** : captures de streaming analysé (progression en Mo), initialisations de podcast (WorkManager, tag `adbootstrap`), analyses d'épisodes en attente ou en cours.
+- **Statistiques** : pubs repérées (nombre, durée) par méthode, analyses effectuées dont comparaisons, données consommées par les secondes versions, temps de calcul, contenu de la bibliothèque, corbeille d'analyse.
+- **Par podcast** : hébergeur détecté, méthode appliquée, pubs trouvées, bouton « Analyser » (initialisation sur les 3 derniers épisodes).
+- **Méthodes** : explication courte de chaque méthode.
+- **Historique** : journal `ad_analysis_log` (base v6). Pour chaque analyse : date, type (téléchargement, streaming, début du streaming, initialisation), hébergeur, version sans pubs, comparaison et Mo, pubs insérées, reconnues, nouveaux blocs, durée sautée, temps de calcul, erreur. Lien vers les pubs de l'épisode.
+
 ## Critères d'acceptation
 - **AC1** Les intermédiaires de mesure sont retirés, y compris en chaîne (URL réelles de 99% Invisible, This American Life, Zach Lowe et French History en test).
 - **AC2** Pour Simplecast, les paramètres `aw*` sont retirés et les autres conservés ; aucun autre hébergeur n'est modifié.
@@ -74,7 +83,8 @@ Toutes les insertions observées conservent les trames MP3 de l'émission **à l
 - **AC6** Un bloc identique entre deux épisodes Art19 est enregistré dans la bibliothèque puis reconnu dans un troisième épisode, sur un seul téléchargement.
 - **AC7** Un segment manuel [60 s, 120 s) est sauté ; « Annuler » revient à 60 s et le segment n'est plus sauté dans la session.
 - **AC8** Un chapitre « Sponsor » est sauté si `skipAdChapters`, ignoré sinon. Un seek manuel dans un segment ne déclenche pas de saut.
-- **AC9** Un bloc commun de moins de 30 s est classé générique et n'est pas sauté ; un bloc de 30 s ou plus est sauté automatiquement et peut être gardé.
+- **AC9** Un bloc commun plus court que `sharedAdMinSec` (20 s) est classé générique et n'est pas sauté ; au-delà, il est sauté automatiquement et peut être gardé.
+- **AC15** Les artefacts de jonction (zones < 10 s des deux côtés) ne sont jamais des pubs.
 - **AC10** Supprimer un téléchargement le place en corbeille d'analyse (2 au plus par podcast) ; « Vider » le supprime définitivement.
 - **AC11** À l'abonnement, l'analyse est proposée une fois ; si elle est acceptée, les blocs communs aux 3 derniers épisodes sont dans la bibliothèque.
 - **AC12** En streaming analysé, le lecteur lit la capture pendant son téléchargement (y compris après un seek) et les segments `dai` / `fingerprint` s'appliquent. En streaming classique, seuls chapitres et pubs manuelles s'appliquent.

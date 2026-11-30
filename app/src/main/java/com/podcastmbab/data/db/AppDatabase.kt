@@ -23,8 +23,8 @@ class Converters {
 }
 
 @Database(
-    entities = [PodcastEntity::class, EpisodeEntity::class, ChapterEntity::class, AdSegmentEntity::class, AdFingerprintEntity::class],
-    version = 5,
+    entities = [PodcastEntity::class, EpisodeEntity::class, ChapterEntity::class, AdSegmentEntity::class, AdFingerprintEntity::class, AdAnalysisLogEntity::class],
+    version = 6,
     exportSchema = true,
 )
 @TypeConverters(Converters::class)
@@ -37,7 +37,7 @@ abstract class AppDatabase : RoomDatabase() {
     companion object {
         fun build(context: Context): AppDatabase =
             Room.databaseBuilder(context, AppDatabase::class.java, DB_NAME)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                 .build()
 
         const val DB_NAME = "podcastmbab.db"
@@ -56,6 +56,21 @@ abstract class AppDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE episode ADD COLUMN inInbox INTEGER NOT NULL DEFAULT 0")
                 // Les épisodes déjà signalés « nouveaux » entrent dans les Nouveautés.
                 db.execSQL("UPDATE episode SET inInbox = 1 WHERE isNew = 1")
+            }
+        }
+
+        /** v6 : journal des analyses (onglet Analyses). */
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """CREATE TABLE IF NOT EXISTS ad_analysis_log (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, episodeId INTEGER NOT NULL, at INTEGER NOT NULL,
+                        kind TEXT NOT NULL, host TEXT NOT NULL, cleanVersion INTEGER NOT NULL, compared INTEGER NOT NULL,
+                        daiZones INTEGER NOT NULL, newFingerprints INTEGER NOT NULL, libraryMatches INTEGER NOT NULL,
+                        adMs INTEGER NOT NULL, compareBytes INTEGER NOT NULL, tookMs INTEGER NOT NULL, error TEXT,
+                        FOREIGN KEY(episodeId) REFERENCES episode(id) ON UPDATE NO ACTION ON DELETE CASCADE)"""
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_ad_analysis_log_episodeId ON ad_analysis_log (episodeId)")
             }
         }
 

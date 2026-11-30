@@ -43,6 +43,20 @@ class AdsEngineTest {
         assertTrue(zones.isEmpty())
     }
 
+    // Régression v0.6.1 (Bill Simmons) : artefacts de jonction de 3,4 s des deux côtés ≠ pubs ; seuil 10 s
+    @Test fun junctionArtifactsUpTo4sAreNotAds() {
+        val x = content(3000); val y = content(3000); val z = content(3000)
+        val a = x + content(130) + y + content(1000) + z   // 3,4 s d'artefact puis vraie pub de 26 s dans A
+        val b = x + content(130) + y + z                   // même artefact (contenu différent) dans B
+        val zones = FrameAligner.diffZones(FrameAligner.align(a, b, 77), a.size, b.size)
+        val tenSec = (10_000_000 / 26_122)
+        val ads = FrameAligner.adZones(zones, tenSec)
+        assertEquals(1, ads.size)
+        assertEquals(1000, ads[0].aLength)
+        // avec l'ancien seuil de 3 s, l'artefact aurait été pris pour une pub
+        assertEquals(2, FrameAligner.adZones(zones, 115).size)
+    }
+
     // 09 AC6 : bloc commun entre deux épisodes → reconnu dans un troisième
     @Test fun sharedBlockIsLearnedAndRecognized() {
         val ad = content(2700) // ~70 s

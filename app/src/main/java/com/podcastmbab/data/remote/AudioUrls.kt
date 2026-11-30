@@ -67,6 +67,24 @@ object AudioUrls {
         return null
     }
 
+    /** Hébergeur reconnu d'après l'hôte de l'URL réelle (onglet Analyses). */
+    fun hostLabel(url: String): String {
+        val h = runCatching { URI(url).host?.lowercase() }.getOrNull() ?: return "inconnu"
+        return when {
+            h.endsWith("simplecastaudio.com") || h.endsWith("simplecast.com") -> "simplecast"
+            h.endsWith("megaphone.fm") -> "megaphone"
+            h.endsWith("art19.com") -> "art19"
+            h.endsWith("audiomeans.fr") -> "audiomeans"
+            h.endsWith("acast.com") -> "acast"
+            h.endsWith("omny.fm") || h.endsWith("omnycontent.com") -> "omny"
+            h.endsWith("libsyn.com") -> "libsyn"
+            h.endsWith("anchor.fm") || h.endsWith("spotify.com") || h.endsWith("podcasters.spotify.com") -> "spotify"
+            h.endsWith("buzzsprout.com") -> "buzzsprout"
+            h.endsWith("ausha.co") -> "ausha"
+            else -> h.split('.').takeLast(2).joinToString(".")
+        }
+    }
+
     internal fun stripSimplecastAdParams(url: String): String {
         val host = runCatching { URI(url).host?.lowercase() }.getOrNull() ?: return url
         if (!host.endsWith("simplecastaudio.com")) return url

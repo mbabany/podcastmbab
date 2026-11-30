@@ -200,7 +200,7 @@ class AdBootstrapWorker(ctx: Context, params: WorkerParameters) : CoroutineWorke
                 if (existing == null) c.downloads.keepForAnalysis(e.id, podcastId, file)
             }
             // Comparaisons entre épisodes, du plus récent au plus ancien (extraits pris dans les fichiers gardés).
-            for (e in recent.reversed()) c.ads.analyze(e.id, allowCompare = false) { c.player.state.value.episodeId }
+            for (e in recent.reversed()) c.ads.analyze(e.id, allowCompare = false, kind = "bootstrap") { c.player.state.value.episodeId }
             Result.success()
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e

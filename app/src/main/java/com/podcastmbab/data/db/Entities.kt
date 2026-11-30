@@ -164,6 +164,45 @@ data class AdFingerprintEntity(
     override fun hashCode() = id.hashCode()
 }
 
+/** Journal des analyses de pubs (onglet Analyses). */
+@Entity(
+    tableName = "ad_analysis_log",
+    foreignKeys = [ForeignKey(
+        entity = EpisodeEntity::class, parentColumns = ["id"], childColumns = ["episodeId"],
+        onDelete = ForeignKey.CASCADE,
+    )],
+    indices = [Index("episodeId")],
+)
+data class AdAnalysisLogEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val episodeId: Long,
+    val at: Long = System.currentTimeMillis(),
+    /** download | stream | bootstrap | partial */
+    val kind: String,
+    /** Hébergeur détecté (simplecast, megaphone, art19…). */
+    val host: String,
+    /** Version sans pubs demandée à l'hébergeur (Simplecast). */
+    val cleanVersion: Boolean,
+    val compared: Boolean,
+    val daiZones: Int,
+    val newFingerprints: Int,
+    /** Segments « bibliothèque » appliqués. */
+    val libraryMatches: Int,
+    /** Durée de pub sautée automatiquement dans l'épisode après l'analyse. */
+    val adMs: Long,
+    /** Octets téléchargés pour la seconde version. */
+    val compareBytes: Long,
+    /** Durée de calcul. */
+    val tookMs: Long,
+    val error: String? = null,
+)
+
+data class AnalysisLogWithEpisode(
+    @androidx.room.Embedded val log: AdAnalysisLogEntity,
+    @androidx.room.Relation(parentColumn = "episodeId", entityColumn = "id")
+    val episode: EpisodeEntity?,
+)
+
 /** Données d'un épisode jointes à son podcast (pour les listes et le lecteur). */
 data class EpisodeWithPodcast(
     @androidx.room.Embedded val episode: EpisodeEntity,

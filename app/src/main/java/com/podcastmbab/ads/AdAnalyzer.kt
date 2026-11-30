@@ -60,11 +60,46 @@ class AdAnalyzer(
      * L'analyse complète remplacera ces segments une fois la capture terminée.
      */
     suspend fun matchPartial(episodeId: Long, file: File) = withContext(Dispatchers.IO) {
-        runCatching { applyLibrary(episodeId, Mp3Frames.parse(file)) }
+        runCatching {
+            val t0 = System.currentTimeMillis()
+            val n = applyLibrary(episodeId, Mp3Frames.parse(file))
+            log(episodeId, "partial", compared = false, daiZones = 0, newFps = 0, matches = n, bytes = 0, tookMs = System.currentTimeMillis() - t0)
+        }
     }
 
-    suspend fun analyze(episodeId: Long, allowCompare: Boolean, currentlyPlaying: () -> Long?): Report = mutex.withLock {
+    /** Hébergeur détecté d'après l'URL réelle (sans préfixes de mesure). */
+    fun hostOf(audioUrl: String): String = AudioUrls.hostLabel(AudioUrls.clean(audioUrl).url)
+
+    private suspend fun log(
+        episodeId: Long, kind: String, compared: Boolean, daiZones: Int, newFps: Int, matches: Int,
+        bytes: Long, tookMs: Long, error: String? = null,
+    ) {
+        val ep = episodes.get(episodeId) ?: return
+        val s = settings.current()
+        val local = ep.localPath != null || ep.streamPath != null
+        val adMs = ads.getSegments(episodeId).filter { seg ->
+            seg.enabled && when (seg.source) {
+                AdSource.CHAPTER -> s.skipAdChapters
+                AdSource.MANUAL -> true
+                AdSource.DAI, AdSource.FINGERPRINT -> local && seg.confidence >= 0.8f
+                else -> false
+            }
+        }.sumOf { it.durationMs }
+        ads.insertLog(
+            com.podcastmbab.data.db.AdAnalysisLogEntity(
+                episodeId = episodeId, kind = kind, host = hostOf(ep.audioUrl),
+                cleanVersion = AudioUrls.clean(ep.audioUrl, s.skipTrackingPrefixes, s.stripInsertedAds).removedAdParams,
+                compared = compared, daiZones = daiZones, newFingerprints = newFps, libraryMatches = matches,
+                adMs = adMs, compareBytes = bytes, tookMs = tookMs, error = error,
+            )
+        )
+    }
+
+    suspend fun analyze(
+        episodeId: Long, allowCompare: Boolean, kind: String = "download", currentlyPlaying: () -> Long?,
+    ): Report = mutex.withLock {
         withContext(Dispatchers.IO) {
+            val t0 = System.currentTimeMillis()
             val ep = episodes.get(episodeId) ?: return@withContext Report(false, 0, 0, 0)
             val file = audioFile(ep)
             // Sans audio (corbeille vidée), on peut encore travailler sur les empreintes sauvegardées.
@@ -75,20 +110,24 @@ class AdAnalyzer(
                 var frames = saved ?: Mp3Frames.parse(file!!)
                 var compared = false
                 var daiZones = 0
+                var bytes = 0L
+                var compareError: String? = null
                 val s = settings.current()
                 if (file != null && allowCompare && s.compareSecondDownload && needsComparison(ep)) {
                     val r = runCatching { compareWithSecondDownload(ep, file, frames, currentlyPlaying) }
-                        .onFailure { Log.w(TAG, "comparaison impossible", it) }.getOrNull()
-                    if (r != null) { frames = r.first; daiZones = r.second; compared = true }
+                        .onFailure { Log.w(TAG, "comparaison impossible", it); compareError = "comparaison : ${it.message}" }.getOrNull()
+                    if (r != null) { frames = r.frames; daiZones = r.zones; bytes = r.bytes; compared = true }
                 }
                 frames.save(framesFile(episodeId))
                 val keptFile = audioFile(episodes.get(episodeId) ?: ep)
                 val newFps = discoverShared(ep, frames, keptFile)
                 val segs = applyLibrary(episodeId, frames)
                 episodes.setAdAnalysis(episodeId, AdAnalysisState.DONE)
+                log(episodeId, kind, compared, daiZones, newFps, segs, bytes, System.currentTimeMillis() - t0, compareError)
                 Report(compared, daiZones, newFps, segs)
             } catch (t: Throwable) {
                 episodes.setAdAnalysis(episodeId, AdAnalysisState.FAILED)
+                runCatching { log(episodeId, kind, false, 0, 0, 0, 0, System.currentTimeMillis() - t0, t.message ?: t.javaClass.simpleName) }
                 throw t
             }
         }
@@ -108,7 +147,7 @@ class AdAnalyzer(
      */
     private suspend fun compareWithSecondDownload(
         ep: EpisodeEntity, file: File, frames: Mp3Frames, currentlyPlaying: () -> Long?,
-    ): Pair<Mp3Frames, Int> {
+    ): CompareResult {
         val s = settings.current()
         val url = AudioUrls.clean(ep.audioUrl, s.skipTrackingPrefixes, s.stripInsertedAds).url
         val other = File(context.cacheDir, "compare_${ep.id}.mp3")
@@ -119,9 +158,10 @@ class AdAnalyzer(
                 if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
                 resp.body!!.byteStream().use { inp -> other.outputStream().use { inp.copyTo(it, 1 shl 16) } }
             }
+            val otherBytes = other.length()
             val otherFrames = Mp3Frames.parse(other)
             val minRun = (2_000_000 / frames.frameDurationUs)
-            val minAd = (MIN_AD_US / frames.frameDurationUs).toInt()
+            val minAd = (MIN_DAI_US / frames.frameDurationUs).toInt()
 
             // Garder la version la plus courte (moins de pubs) si l'épisode n'est ni entamé ni en lecture.
             val swap = otherFrames.size + minAd < frames.size &&
@@ -154,9 +194,9 @@ class AdAnalyzer(
                 val tmp = File(file.path + ".swap")
                 other.copyTo(tmp, overwrite = true)
                 if (!tmp.renameTo(file)) tmp.delete()
-                return Mp3Frames.parse(file) to segs.size
+                return CompareResult(Mp3Frames.parse(file), segs.size, otherBytes)
             }
-            return keep to segs.size
+            return CompareResult(keep, segs.size, otherBytes)
         } finally {
             other.delete()
         }
@@ -183,7 +223,7 @@ class AdAnalyzer(
                     ads.bumpFingerprint(known.patternId)
                 } else {
                     // Spec 09 : bloc commun ≥ 30 s = pub par défaut (sautée, « Garder » possible) ; < 30 s = générique.
-                    val status = if (frames.timeMs(b.length) < JINGLE_MAX_MS) FingerprintStatus.JINGLE else FingerprintStatus.AD
+                    val status = if (frames.timeMs(b.length) < settings.current().sharedAdMinSec * 1000L) FingerprintStatus.JINGLE else FingerprintStatus.AD
                     learn(ep.podcastId, frames, file, b.aStart, b.length, status, "shared")
                     created++
                 }
@@ -266,6 +306,23 @@ class AdAnalyzer(
         clipsDir.listFiles()?.forEach { it.delete() }
     }
 
+    /**
+     * v0.6.1 : supprime les faux segments « comparaison » de moins de 10 s (artefacts de jonction) et requalifie
+     * en pub les blocs communs classés génériques automatiquement mais au-dessus du nouveau seuil.
+     */
+    suspend fun fixFalsePositivesV061() = withContext(Dispatchers.IO) {
+        val prefs = context.getSharedPreferences("ads_migrations", Context.MODE_PRIVATE)
+        if (prefs.getBoolean("v061", false)) return@withContext
+        db.openHelper.writableDatabase.execSQL("DELETE FROM ad_segment WHERE source = 'DAI' AND endMs - startMs < $MIN_DAI_MS")
+        val minMs = settings.current().sharedAdMinSec * 1000L
+        for (fp in ads.getFingerprints()) {
+            if (fp.origin == "dai" && fp.durationMs < MIN_DAI_MS) forget(fp.id)
+            else if (fp.origin == "shared" && fp.status == FingerprintStatus.JINGLE && fp.durationMs >= minMs) confirm(fp.id, isAd = true)
+        }
+        reapplyAll()
+        prefs.edit().putBoolean("v061", true).apply()
+    }
+
     /** v0.5.1 : les blocs communs encore « à confirmer » (≥ 30 s) deviennent des pubs par défaut. */
     suspend fun promoteSharedUnknownToAds() = withContext(Dispatchers.IO) {
         val ids = ads.getFingerprints().filter { it.status == FingerprintStatus.UNKNOWN && it.origin == "shared" }.map { it.id }
@@ -307,19 +364,29 @@ class AdAnalyzer(
         out
     }.getOrNull()
 
+    private data class CompareResult(val frames: Mp3Frames, val zones: Int, val bytes: Long)
+
     private data class Quad(val keep: Mp3Frames, val keepFile: File, val drop: Mp3Frames, val dropFile: File)
 
     companion object {
         private const val TAG = "AdAnalyzer"
         /** User-Agent du second téléchargement : différent du premier pour obtenir d'autres pubs. */
-        const val SECOND_UA = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36"
+        /** Seconde version demandée comme l'app Apple Podcasts : c'est la paire qui révèle le plus de pubs (Bill Simmons, 30/11). */
+        const val SECOND_UA = "AppleCoreMedia/1.0.0.21A329 (iPhone; U; CPU OS 17_0 like Mac OS X; en_us)"
         /** Une pub fait au moins 3 s (en dessous : artefacts de jonction). */
         const val MIN_AD_US = 3_000_000L
+        /**
+         * Zone de comparaison retenue comme pub : 10 s minimum. Les artefacts de jonction (petites différences au
+         * point de collage d'une pub, identiques des deux côtés) vont jusqu'à 3,4 s (Bill Simmons, 30/11) et
+         * étaient sautés à tort ; les vraies pubs observées font 23 s ou plus.
+         */
+        const val MIN_DAI_US = 10_000_000L
         /** Au-delà de 5 min, un bloc commun n'est pas une pub (rediffusion, épisode republié). */
         const val MAX_BLOCK_FRAMES = 5 * 60 * 1000 * 1000 / 26_122
         const val RECENT_EPISODES = 8
         /** Bloc commun entre épisodes plus court que 30 s : générique probable. */
         const val JINGLE_MAX_MS = 30_000L
+        const val MIN_DAI_MS = MIN_DAI_US / 1000
     }
 }
 

@@ -10,6 +10,12 @@ import kotlinx.coroutines.flow.Flow
 
 data class NewCount(val podcastId: Long, val count: Int)
 
+/** Statistiques (onglet Analyses). */
+data class SourceStat(val source: AdSource, val count: Int, val totalMs: Long)
+data class PodcastAdStat(val podcastId: Long, val count: Int, val totalMs: Long, val episodes: Int)
+data class StatusCount(val status: FingerprintStatus, val count: Int)
+data class LogTotals(val analyses: Int, val compared: Int, val compareBytes: Long, val tookMs: Long)
+
 @Dao
 interface PodcastDao {
     @Query("SELECT * FROM podcast ORDER BY title COLLATE NOCASE")
@@ -124,6 +130,10 @@ interface EpisodeDao {
 
     @Query("SELECT * FROM episode WHERE streamPath IS NOT NULL ORDER BY streamAt DESC")
     suspend fun getStreamed(): List<EpisodeEntity>
+
+    @Transaction
+    @Query("SELECT * FROM episode WHERE adAnalysis IN ('PENDING', 'RUNNING') ORDER BY adAnalysis DESC")
+    fun observeAnalysesInProgress(): Flow<List<EpisodeWithPodcast>>
 
     @Query("SELECT * FROM episode WHERE localPath IS NOT NULL AND adAnalysis = 'NONE'")
     suspend fun getDownloadedNotAnalyzed(): List<EpisodeEntity>
@@ -250,4 +260,28 @@ interface AdDao {
 
     @Query("DELETE FROM ad_segment WHERE source = 'FINGERPRINT'")
     suspend fun deleteAllFingerprintSegments()
+
+    // ---- Journal et statistiques (onglet Analyses)
+    @Insert
+    suspend fun insertLog(log: AdAnalysisLogEntity)
+
+    @Transaction
+    @Query("SELECT * FROM ad_analysis_log ORDER BY at DESC LIMIT :limit")
+    fun observeLogs(limit: Int = 100): Flow<List<AnalysisLogWithEpisode>>
+
+    @Query("SELECT COUNT(*) AS analyses, COALESCE(SUM(compared), 0) AS compared, COALESCE(SUM(compareBytes), 0) AS compareBytes, COALESCE(SUM(tookMs), 0) AS tookMs FROM ad_analysis_log WHERE kind != 'partial'")
+    fun observeLogTotals(): Flow<LogTotals>
+
+    @Query("SELECT source, COUNT(*) AS count, COALESCE(SUM(endMs - startMs), 0) AS totalMs FROM ad_segment WHERE enabled = 1 GROUP BY source")
+    fun observeSourceStats(): Flow<List<SourceStat>>
+
+    @Query(
+        """SELECT e.podcastId AS podcastId, COUNT(s.id) AS count, COALESCE(SUM(s.endMs - s.startMs), 0) AS totalMs,
+           COUNT(DISTINCT s.episodeId) AS episodes
+           FROM ad_segment s JOIN episode e ON e.id = s.episodeId WHERE s.enabled = 1 GROUP BY e.podcastId"""
+    )
+    fun observePodcastStats(): Flow<List<PodcastAdStat>>
+
+    @Query("SELECT status, COUNT(*) AS count FROM ad_fingerprint GROUP BY status")
+    fun observeStatusCounts(): Flow<List<StatusCount>>
 }

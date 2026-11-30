@@ -150,6 +150,8 @@ class DownloadRepository(
         val s = settings.current()
         val req = OneTimeWorkRequestBuilder<AdBootstrapWorker>()
             .setInputData(workDataOf(AdBootstrapWorker.KEY_PODCAST to podcastId))
+            .addTag(BOOTSTRAP_TAG)
+            .addTag("$BOOTSTRAP_TAG-$podcastId")
             .setConstraints(
                 Constraints.Builder()
                     .setRequiredNetworkType(if (s.compareOnMobileData) NetworkType.CONNECTED else NetworkType.UNMETERED)
@@ -162,6 +164,7 @@ class DownloadRepository(
 
     companion object {
         const val KEEP_PER_PODCAST = 2
+        const val BOOTSTRAP_TAG = "adbootstrap"
         const val TAG = "download"
         fun workName(id: Long) = "download-$id"
     }

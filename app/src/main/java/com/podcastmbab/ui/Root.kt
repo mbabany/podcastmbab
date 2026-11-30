@@ -10,6 +10,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.DownloadForOffline
 import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
@@ -62,6 +63,7 @@ object Routes {
     const val SETTINGS = "settings"
     const val PLAYER = "player"
     const val AD_LIBRARY = "adlibrary"
+    const val ANALYSES = "analyses"
     fun podcast(id: Long) = "podcast/$id"
     fun podcastSettings(id: Long) = "podcast/$id/settings"
     fun episode(id: Long) = "episode/$id"
@@ -75,6 +77,7 @@ private val tabs = listOf(
     Tab(Routes.LIBRARY, "Bibliothèque", Icons.Filled.GridView),
     Tab(Routes.INBOX, "Nouveautés", Icons.AutoMirrored.Filled.List),
     Tab(Routes.DOWNLOADS, "Téléchargés", Icons.Filled.DownloadForOffline),
+    Tab(Routes.ANALYSES, "Analyses", Icons.Filled.Insights),
     Tab(Routes.SEARCH, "Recherche", Icons.Filled.Search),
     Tab(Routes.SETTINGS, "Réglages", Icons.Filled.Settings),
 )
@@ -164,6 +167,7 @@ fun PodcastMbabRoot(container: AppContainer) {
                             },
                             icon = { Icon(tab.icon, null) },
                             label = { Text(tab.label, maxLines = 1) },
+                            alwaysShowLabel = false, // 6 onglets : seul le libellé de l'onglet actif s'affiche
                         )
                     }
                 }
@@ -184,6 +188,13 @@ fun PodcastMbabRoot(container: AppContainer) {
                 SearchScreen(container, onPreview = { feed, art -> nav.navigate(Routes.preview(feed, art)) }, onOpenPodcast = { nav.navigate(Routes.podcast(it)) })
             }
             composable(Routes.SETTINGS) { SettingsScreen(container, onOpenAdLibrary = { nav.navigate(Routes.AD_LIBRARY) }) }
+            composable(Routes.ANALYSES) {
+                com.podcastmbab.ui.ads.AnalysesScreen(
+                    container,
+                    onOpenEpisode = { nav.navigate(Routes.episode(it)) },
+                    onOpenAdLibrary = { nav.navigate(Routes.AD_LIBRARY) },
+                )
+            }
             composable(Routes.AD_LIBRARY) { com.podcastmbab.ui.ads.AdLibraryScreen(container, onBack = { nav.popBackStack() }) }
             composable(
                 "preview?feed={feed}&art={art}",

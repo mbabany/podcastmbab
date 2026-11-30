@@ -87,7 +87,7 @@ fun AdLibraryScreen(container: AppContainer, onBack: () -> Unit) {
                 Column(Modifier.padding(16.dp)) {
                     Text(
                         "Blocs audio identiques retrouvés dans plusieurs épisodes, ou pubs prouvées par comparaison. " +
-                            "Par défaut : 30 s ou plus = pub (sautée), moins de 30 s = générique (gardé). " +
+                            "Par défaut : 20 s ou plus = pub (sautée), moins = générique (gardé) — réglable dans Réglages › Pubs. " +
                             "Ton choix s'applique à tous les épisodes.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

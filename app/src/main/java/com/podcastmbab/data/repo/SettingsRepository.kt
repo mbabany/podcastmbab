@@ -45,6 +45,8 @@ data class Settings(
     val adSkipSound: Boolean = true,
     /** Spec 09 : streaming analysé (l'épisode écouté est capturé en entier et analysé pendant l'écoute). */
     val analyzeWhileStreaming: Boolean = true,
+    /** Bloc identique entre épisodes : au-dessus = pub, en dessous = générique (spec 09). */
+    val sharedAdMinSec: Int = 20,
 ) {
     /** URL audio réellement utilisée pour lire / télécharger (l'URL du flux reste intacte en base). */
     fun audioUrl(feedUrl: String): String =
@@ -91,6 +93,7 @@ class SettingsRepository(private val context: Context) {
         val skipAdChapters = booleanPreferencesKey("skipAdChapters")
         val adSound = booleanPreferencesKey("adSkipSound")
         val streamAnalysis = booleanPreferencesKey("analyzeWhileStreaming")
+        val sharedAdMin = intPreferencesKey("sharedAdMinSec")
     }
 
     val settings: Flow<Settings> = context.dataStore.data.map { it.toSettings() }
@@ -121,6 +124,7 @@ class SettingsRepository(private val context: Context) {
             skipAdChapters = this[K.skipAdChapters] ?: d.skipAdChapters,
             adSkipSound = this[K.adSound] ?: d.adSkipSound,
             analyzeWhileStreaming = this[K.streamAnalysis] ?: d.analyzeWhileStreaming,
+            sharedAdMinSec = this[K.sharedAdMin] ?: d.sharedAdMinSec,
         )
     }
 
@@ -148,6 +152,7 @@ class SettingsRepository(private val context: Context) {
             prefs[K.skipAdChapters] = s.skipAdChapters
             prefs[K.adSound] = s.adSkipSound
             prefs[K.streamAnalysis] = s.analyzeWhileStreaming
+            prefs[K.sharedAdMin] = s.sharedAdMinSec.coerceIn(5, 90)
         }
     }
 }

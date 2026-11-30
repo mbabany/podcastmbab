@@ -1,0 +1,282 @@
+package com.podcastmbab.ui.ads
+
+import android.text.format.Formatter
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Card
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
+import com.podcastmbab.AppContainer
+import com.podcastmbab.data.db.AdSource
+import com.podcastmbab.data.db.FingerprintStatus
+import com.podcastmbab.data.db.LogTotals
+import com.podcastmbab.data.db.PodcastEntity
+import com.podcastmbab.data.repo.DownloadRepository
+import com.podcastmbab.ui.Format
+import com.podcastmbab.ui.theme.AdSegmentColor
+import kotlinx.coroutines.launch
+import java.io.File
+import java.text.DateFormat
+import java.util.Date
+
+/** Onglet Analyses (spec 09) : analyses en cours, statistiques, méthodes par podcast, historique. */
+@Composable
+fun AnalysesScreen(container: AppContainer, onOpenEpisode: (Long) -> Unit, onOpenAdLibrary: () -> Unit) {
+    val ctx = LocalContext.current
+    val adDao = container.db.adDao()
+    val running by remember { container.db.episodeDao().observeAnalysesInProgress() }.collectAsStateWithLifecycle(emptyList())
+    val captures by container.streams.progress.collectAsStateWithLifecycle()
+    val bootstraps by remember { WorkManager.getInstance(ctx).getWorkInfosByTagFlow(DownloadRepository.BOOTSTRAP_TAG) }
+        .collectAsStateWithLifecycle(emptyList())
+    val podcasts by remember { container.podcasts.observeSubscriptions() }.collectAsStateWithLifecycle(emptyList())
+    val totals by remember { adDao.observeLogTotals() }.collectAsStateWithLifecycle(LogTotals(0, 0, 0, 0))
+    val bySource by remember { adDao.observeSourceStats() }.collectAsStateWithLifecycle(emptyList())
+    val byPodcast by remember { adDao.observePodcastStats() }.collectAsStateWithLifecycle(emptyList())
+    val statuses by remember { adDao.observeStatusCounts() }.collectAsStateWithLifecycle(emptyList())
+    val logs by remember { adDao.observeLogs() }.collectAsStateWithLifecycle(emptyList())
+    val kept by remember { container.db.episodeDao().observeAllAnalysisKept() }.collectAsStateWithLifecycle(emptyList())
+    val titles = podcasts.associate { it.id to it.title }
+
+    // Hébergeur de chaque podcast (d'après son dernier épisode)
+    var hosts by remember { mutableStateOf(emptyMap<Long, String>()) }
+    LaunchedEffect(podcasts.map { it.id }) {
+        hosts = podcasts.associate { p ->
+            p.id to (container.db.episodeDao().getRecent(p.id, 1).firstOrNull()?.let { container.ads.hostOf(it.audioUrl) } ?: "?")
+        }
+    }
+    // Noms des épisodes capturés en streaming
+    var captureTitles by remember { mutableStateOf(emptyMap<Long, String>()) }
+    LaunchedEffect(captures.keys) {
+        captureTitles = captures.keys.associateWith { id -> container.db.episodeDao().get(id)?.title ?: "Épisode $id" }
+    }
+
+    val activeCaptures = captures.filter { !it.value.done && it.value.error == null }
+    val activeBoots = bootstraps.filter { it.state == WorkInfo.State.RUNNING || it.state == WorkInfo.State.ENQUEUED }
+
+    LazyColumn(Modifier.fillMaxSize()) {
+        item { Text("Analyses", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(16.dp)) }
+
+        // ---------------------------------------------------------------- En cours
+        item { Header("En cours") }
+        if (running.isEmpty() && activeCaptures.isEmpty() && activeBoots.isEmpty()) item {
+            Muted("Aucune analyse en cours.")
+        }
+        items(activeCaptures.entries.toList(), key = { "cap${it.key}" }) { (id, p) ->
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+                Text("Streaming analysé · ${captureTitles[id] ?: ""}", style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (p.total > 0) LinearProgressIndicator(progress = { p.written.toFloat() / p.total }, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp))
+                Muted(
+                    Formatter.formatShortFileSize(ctx, p.written) + (if (p.total > 0) " / " + Formatter.formatShortFileSize(ctx, p.total) else "") +
+                        " reçus — la bibliothèque s'applique dès 3 Mo, l'analyse complète à la fin",
+                    padding = false,
+                )
+            }
+        }
+        items(activeBoots, key = { it.id.toString() }) { w ->
+            val pid = w.tags.firstNotNullOfOrNull { t -> t.removePrefix("${DownloadRepository.BOOTSTRAP_TAG}-").takeIf { it != t }?.toLongOrNull() }
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+                Text("Initialisation · ${pid?.let { titles[it] } ?: "podcast"}", style = MaterialTheme.typography.bodyMedium)
+                Muted(if (w.state == WorkInfo.State.RUNNING) "3 derniers épisodes : téléchargement et comparaison entre eux…" else "En attente de réseau", padding = false)
+            }
+        }
+        items(running, key = { "ep${it.episode.id}" }) { ewp ->
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+                Text(ewp.episode.title, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Muted(
+                    "${ewp.podcast.title} · " + if (ewp.episode.adAnalysis == com.podcastmbab.data.db.AdAnalysisState.RUNNING)
+                        "analyse en cours (empreinte, comparaison, bibliothèque)" else "en attente (réseau)",
+                    padding = false,
+                )
+            }
+        }
+
+        // ---------------------------------------------------------------- Statistiques
+        item {
+            Header("Statistiques")
+            val totalAd = bySource.sumOf { it.totalMs }
+            val counts = statuses.associate { it.status to it.count }
+            val keptBytes = kept.sumOf { e -> e.analysisPath?.let { File(it).length() } ?: 0L }
+            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Stat("Pubs repérées", "${bySource.sumOf { it.count }} · ${Format.minutes(totalAd)}")
+                    for (s in bySource.sortedByDescending { it.totalMs }) {
+                        Stat("   ${sourceLabel(s.source)}", "${s.count} · ${Format.minutes(s.totalMs)}")
+                    }
+                    Stat("Analyses effectuées", "${totals.analyses} (dont ${totals.compared} par comparaison)")
+                    Stat("Données pour comparer", Formatter.formatShortFileSize(ctx, totals.compareBytes))
+                    Stat("Temps de calcul", Format.clock(totals.tookMs))
+                    Stat(
+                        "Bibliothèque",
+                        "${counts[FingerprintStatus.AD] ?: 0} pubs · ${counts[FingerprintStatus.JINGLE] ?: 0} génériques" +
+                            ((counts[FingerprintStatus.UNKNOWN] ?: 0).takeIf { it > 0 }?.let { " · $it à confirmer" } ?: ""),
+                    )
+                    Stat("Corbeille d'analyse", "${kept.size} fichier(s) · ${Formatter.formatShortFileSize(ctx, keptBytes)}")
+                    TextButton(onClick = onOpenAdLibrary) { Text("Ouvrir la bibliothèque de pubs") }
+                }
+            }
+        }
+
+        // ---------------------------------------------------------------- Par podcast
+        item { Header("Par podcast") }
+        val stats = byPodcast.associateBy { it.podcastId }
+        items(podcasts, key = { "p${it.id}" }) { p ->
+            val host = hosts[p.id] ?: "?"
+            val st = stats[p.id]
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(p.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Muted("Hébergeur : $host · ${methodFor(host)}", padding = false)
+                        Muted(
+                            if (st == null) "Aucune pub repérée pour l'instant"
+                            else "${st.count} pub(s) sur ${st.episodes} épisode(s) · ${Format.minutes(st.totalMs)}",
+                            padding = false,
+                        )
+                    }
+                    TextButton(onClick = {
+                        container.appScope.launch {
+                            container.db.podcastDao().setAdInit(p.id, PodcastEntity.AD_INIT_ACCEPTED)
+                            container.downloads.enqueueBootstrap(p.id)
+                        }
+                    }) { Text("Analyser") }
+                }
+            }
+        }
+
+        // ---------------------------------------------------------------- Méthodes
+        item {
+            Header("Méthodes")
+            Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Method("Version sans pubs", "Simplecast : l'app demande l'épisode sans les paramètres de la régie. Aucune pub insérée, rien à analyser.")
+                Method("Comparaison", "Un second téléchargement avec un autre client : ce qui n'existe que dans une version est une pub insérée (Megaphone, Art19…).")
+                Method("Bibliothèque", "Blocs audio identiques d'un épisode à l'autre : 30 s ou plus = pub, moins = générique. Reconnus ensuite sur un seul téléchargement.")
+                Method("Streaming analysé", "La version écoutée est capturée entièrement : bibliothèque dès les premières minutes, comparaison à la fin.")
+                Method("Chapitres et marquage", "Chapitres intitulés « pub » ou « sponsor », et pubs marquées à la main dans le lecteur.")
+            }
+        }
+
+        // ---------------------------------------------------------------- Historique
+        item { Header("Historique") }
+        if (logs.isEmpty()) item { Muted("Aucune analyse pour l'instant.") }
+        items(logs, key = { "log${it.log.id}" }) { l ->
+            val log = l.log
+            val ep = l.episode
+            Column(
+                Modifier.fillMaxWidth()
+                    .then(if (ep != null) Modifier.padding(0.dp) else Modifier)
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+            ) {
+                Row {
+                    Text(
+                        DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(log.at)),
+                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(kindLabel(log.kind), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                }
+                Text(
+                    ep?.title ?: "Épisode supprimé", style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = if (ep != null) Modifier.padding(0.dp) else Modifier,
+                )
+                val parts = buildList {
+                    add(log.host)
+                    if (log.cleanVersion) add("version sans pubs")
+                    if (log.compared) add("comparée (${Formatter.formatShortFileSize(ctx, log.compareBytes)})")
+                    if (log.daiZones > 0) add("${log.daiZones} pub(s) insérée(s)")
+                    if (log.libraryMatches > 0) add("${log.libraryMatches} reconnue(s)")
+                    if (log.newFingerprints > 0) add("${log.newFingerprints} nouveau(x) bloc(s)")
+                    add("${Format.minutes(log.adMs)} sautées")
+                    add("${log.tookMs / 1000.0} s")
+                }
+                Muted(parts.joinToString(" · "), padding = false)
+                log.error?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error) }
+                if (ep != null) TextButton(onClick = { onOpenEpisode(ep.id) }, contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)) {
+                    Text("Voir les pubs de l'épisode")
+                }
+            }
+            HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+        }
+        item { Spacer(Modifier.padding(16.dp)) }
+    }
+}
+
+private fun sourceLabel(s: AdSource) = when (s) {
+    AdSource.DAI -> "par comparaison"
+    AdSource.FINGERPRINT -> "par la bibliothèque"
+    AdSource.CHAPTER -> "chapitres"
+    AdSource.MANUAL -> "marquées à la main"
+    AdSource.TRANSCRIPT -> "transcription"
+    AdSource.MODEL -> "modèle"
+}
+
+private fun kindLabel(k: String) = when (k) {
+    "download" -> "téléchargement"
+    "stream" -> "streaming analysé"
+    "bootstrap" -> "initialisation"
+    "partial" -> "début du streaming"
+    else -> k
+}
+
+private fun methodFor(host: String) = when (host) {
+    "simplecast" -> "version sans pubs"
+    "megaphone", "art19", "acast", "omny", "spotify" -> "comparaison + bibliothèque"
+    else -> "bibliothèque + chapitres"
+}
+
+@Composable
+private fun Header(text: String) {
+    Text(
+        text, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 6.dp),
+    )
+}
+
+@Composable
+private fun Muted(text: String, padding: Boolean = true) {
+    Text(
+        text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = if (padding) Modifier.padding(horizontal = 16.dp) else Modifier,
+    )
+}
+
+@Composable
+private fun Stat(label: String, value: String) {
+    Row(Modifier.fillMaxWidth()) {
+        Text(label, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+        Text(value, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium, color = AdSegmentColor)
+    }
+}
+
+@Composable
+private fun Method(title: String, text: String) {
+    Column {
+        Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+        Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}

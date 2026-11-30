@@ -45,6 +45,14 @@ class StreamCaptures(
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /** Progression des captures en cours (onglet Analyses). */
+    data class Progress(val written: Long, val total: Long, val done: Boolean, val error: String?)
+    private val _progress = kotlinx.coroutines.flow.MutableStateFlow<Map<Long, Progress>>(emptyMap())
+    val progress: kotlinx.coroutines.flow.StateFlow<Map<Long, Progress>> = _progress
+    private fun publish(c: Capture) {
+        _progress.value = _progress.value + (c.episodeId to Progress(c.written, c.totalLength, c.done, c.error))
+    }
     private val captures = ConcurrentHashMap<Long, Capture>()
 
     /** Appelé quand assez de données (début) ou tout le fichier sont disponibles : analyse partielle / complète. */
@@ -93,6 +101,7 @@ class StreamCaptures(
                                 if (r < 0) break
                                 out.write(buf, 0, r)
                                 cap.written += r
+                                if (cap.written % (512 * 1024) < r) publish(cap)
                                 if (!partialDone && cap.written >= PARTIAL_BYTES) {
                                     partialDone = true
                                     launch { runCatching { onProgress?.invoke(episodeId, file, false) } }
@@ -102,6 +111,7 @@ class StreamCaptures(
                     }
                 }
                 cap.done = true
+                publish(cap)
                 db.episodeDao().setStream(episodeId, file.path, true, System.currentTimeMillis())
                 runCatching { onProgress?.invoke(episodeId, file, true) }
                     .onFailure { Log.w(TAG, "analyse du streaming", it) }
@@ -109,6 +119,7 @@ class StreamCaptures(
             } catch (t: Throwable) {
                 cap.error = t.message ?: t.javaClass.simpleName
                 cap.headers.countDown()
+                publish(cap)
                 Log.w(TAG, "capture $episodeId", t)
             }
         }

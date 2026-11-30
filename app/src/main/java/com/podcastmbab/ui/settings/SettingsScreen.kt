@@ -108,6 +108,10 @@ fun SettingsScreen(container: AppContainer, onOpenAdLibrary: () -> Unit = {}) {
             "Les 2 derniers épisodes supprimés de chaque podcast restent cachés pour reconnaître les pubs qui reviennent.",
             s.keepForAnalysis,
         ) { v -> update { it.copy(keepForAnalysis = v) } }
+        SliderRow(
+            "Bloc commun = pub à partir de", s.sharedAdMinSec.toFloat(), 5f..90f, 16,
+            { "${it.toInt()} s (en dessous : générique)" },
+        ) { v -> update { it.copy(sharedAdMinSec = v.toInt()) } }
         SwitchRow("Sauter les chapitres « pub »", "Chapitres intitulés pub, sponsor, ad…", s.skipAdChapters) { v -> update { it.copy(skipAdChapters = v) } }
         SwitchRow("Son au saut d'une pub", "Petit bip discret quand une pub est sautée.", s.adSkipSound) { v -> update { it.copy(adSkipSound = v) } }
         val unknown by remember { container.db.adDao().observeUnknownCount() }.collectAsStateWithLifecycle(0)
