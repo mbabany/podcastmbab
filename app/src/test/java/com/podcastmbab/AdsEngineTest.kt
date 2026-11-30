@@ -106,4 +106,20 @@ class AdsEngineTest {
         assertEquals(SkipEngine.AdAction.None, SkipEngine.adAction(200_000, spans, emptySet()))
         assertEquals(1L, SkipEngine.spanAt(100_000, spans)?.id)
     }
+
+    // 09 AC16 (v0.6.2, Dunc'd On) : fichier Simplecast pris avec pubs avant le nettoyage → comparé à la version propre
+    @Test fun comparisonDecisionDetectsFilesDownloadedWithAds() {
+        val feed = "https://pdst.fm/e/cdn.simplecastaudio.com/abc/episodes/x/audio/128/default.mp3?aid=rss_feed&awCollectionId=1&awEpisodeId=2"
+        val clean = "https://cdn.simplecastaudio.com/abc/episodes/x/audio/128/default.mp3?aid=rss_feed"
+        val noHead: (String) -> Long? = { error("pas de HEAD attendu") }
+        fun d(src: String?, local: Long, remote: Long?) =
+            com.podcastmbab.ads.AdAnalyzer.decide(feed, src, local, true, true) { remote }
+        assertEquals(false, com.podcastmbab.ads.AdAnalyzer.decide(feed, clean, 1, true, true, noHead).needed)
+        assertEquals(true, com.podcastmbab.ads.AdAnalyzer.decide(feed, feed, 1, true, true, noHead).needed)
+        assertEquals(true, d(null, 120_000_000, 100_000_000).needed)
+        assertEquals(false, d(null, 100_000_000, 100_000_000).needed)
+        assertEquals(true, d(null, 100_000_000, null).needed)
+        // Megaphone : toujours comparé
+        assertEquals(true, com.podcastmbab.ads.AdAnalyzer.decide("https://traffic.megaphone.fm/RIN1.mp3", null, 1, true, true, noHead).needed)
+    }
 }

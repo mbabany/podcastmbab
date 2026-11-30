@@ -82,6 +82,8 @@ data class EpisodeEntity(
     val streamComplete: Boolean = false,
     @androidx.room.ColumnInfo(defaultValue = "0")
     val streamAt: Long = 0,
+    /** URL réellement téléchargée pour le fichier local / la capture (null = inconnue, avant la v0.6.2). */
+    val sourceUrl: String? = null,
 ) {
     val isStarted: Boolean get() = positionMs > 0 && !completed
 }
@@ -195,6 +197,8 @@ data class AdAnalysisLogEntity(
     /** Durée de calcul. */
     val tookMs: Long,
     val error: String? = null,
+    /** Pourquoi il y a eu (ou non) une comparaison. */
+    val note: String? = null,
 )
 
 data class AnalysisLogWithEpisode(

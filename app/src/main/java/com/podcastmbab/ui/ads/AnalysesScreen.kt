@@ -206,7 +206,7 @@ fun AnalysesScreen(container: AppContainer, onOpenEpisode: (Long) -> Unit, onOpe
                 )
                 val parts = buildList {
                     add(log.host)
-                    if (log.cleanVersion) add("version sans pubs")
+                    if (log.cleanVersion && log.note == null) add("version sans pubs")
                     if (log.compared) add("comparée (${Formatter.formatShortFileSize(ctx, log.compareBytes)})")
                     if (log.daiZones > 0) add("${log.daiZones} pub(s) insérée(s)")
                     if (log.libraryMatches > 0) add("${log.libraryMatches} reconnue(s)")
@@ -215,6 +215,7 @@ fun AnalysesScreen(container: AppContainer, onOpenEpisode: (Long) -> Unit, onOpe
                     add("${log.tookMs / 1000.0} s")
                 }
                 Muted(parts.joinToString(" · "), padding = false)
+                log.note?.let { Muted(it, padding = false) }
                 log.error?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error) }
                 if (ep != null) TextButton(onClick = { onOpenEpisode(ep.id) }, contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)) {
                     Text("Voir les pubs de l'épisode")

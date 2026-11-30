@@ -5,6 +5,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.podcastmbab.data.db.AppDatabase
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -105,5 +106,21 @@ class MigrationTest {
         db.execSQL("INSERT INTO ad_analysis_log (episodeId, at, kind, host, cleanVersion, compared, daiZones, newFingerprints, libraryMatches, adMs, compareBytes, tookMs) VALUES (10, 1, 'download', 'megaphone', 0, 1, 4, 0, 0, 197000, 114000000, 900)")
         db.query("SELECT positionMs FROM episode WHERE id = 10").use { c -> c.moveToFirst(); assertEquals(55L, c.getLong(0)) }
         db.query("SELECT COUNT(*) FROM ad_analysis_log").use { c -> c.moveToFirst(); assertEquals(1, c.getInt(0)) }
+    }
+
+    @Test fun migrate6To7AddsSourceUrlAndNote() {
+        helper.createDatabase("mig7.db", 6).apply {
+            execSQL("INSERT INTO podcast (id, feedUrl, title, author, description, subscribedAt, lastRefreshAt, autoDownload, adInitState) VALUES (1, 'https://x/feed', 'Pod', '', '', 0, 0, 0, 1)")
+            execSQL(
+                "INSERT INTO episode (id, podcastId, guid, title, description, pubDate, durationMs, audioUrl, positionMs, lastPlayedAt, completed, downloadState, downloadProgress, localPath, isNew, inInbox, analysisKeptAt, adAnalysis, streamComplete, streamAt) " +
+                    "VALUES (10, 1, 'a', 'Ep', '', 0, 0, 'https://x/a.mp3', 77, 0, 0, 'DONE', 100, '/f/10.mp3', 0, 0, 0, 'DONE', 0, 0)"
+            )
+            close()
+        }
+        val db = helper.runMigrationsAndValidate("mig7.db", 7, true, AppDatabase.MIGRATION_6_7)
+        db.query("SELECT positionMs, sourceUrl FROM episode WHERE id = 10").use { c ->
+            c.moveToFirst(); assertEquals(77L, c.getLong(0)); assertTrue(c.isNull(1))
+        }
+        db.execSQL("INSERT INTO ad_analysis_log (episodeId, at, kind, host, cleanVersion, compared, daiZones, newFingerprints, libraryMatches, adMs, compareBytes, tookMs, note) VALUES (10, 1, 'download', 'simplecast', 1, 1, 3, 0, 0, 90000, 1, 1, 'x')")
     }
 }

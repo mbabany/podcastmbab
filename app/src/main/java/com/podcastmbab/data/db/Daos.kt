@@ -135,6 +135,13 @@ interface EpisodeDao {
     @Query("SELECT * FROM episode WHERE adAnalysis IN ('PENDING', 'RUNNING') ORDER BY adAnalysis DESC")
     fun observeAnalysesInProgress(): Flow<List<EpisodeWithPodcast>>
 
+    @Query("UPDATE episode SET sourceUrl = :url WHERE id = :id")
+    suspend fun setSourceUrl(id: Long, url: String?)
+
+    /** Fichiers audio présents dont l'URL d'origine est inconnue (téléchargés avant la v0.6.2). */
+    @Query("SELECT * FROM episode WHERE sourceUrl IS NULL AND (localPath IS NOT NULL OR analysisPath IS NOT NULL)")
+    suspend fun getFilesWithUnknownSource(): List<EpisodeEntity>
+
     @Query("SELECT * FROM episode WHERE localPath IS NOT NULL AND adAnalysis = 'NONE'")
     suspend fun getDownloadedNotAnalyzed(): List<EpisodeEntity>
 

@@ -72,7 +72,7 @@ class AdAnalyzer(
 
     private suspend fun log(
         episodeId: Long, kind: String, compared: Boolean, daiZones: Int, newFps: Int, matches: Int,
-        bytes: Long, tookMs: Long, error: String? = null,
+        bytes: Long, tookMs: Long, error: String? = null, note: String? = null,
     ) {
         val ep = episodes.get(episodeId) ?: return
         val s = settings.current()
@@ -90,7 +90,7 @@ class AdAnalyzer(
                 episodeId = episodeId, kind = kind, host = hostOf(ep.audioUrl),
                 cleanVersion = AudioUrls.clean(ep.audioUrl, s.skipTrackingPrefixes, s.stripInsertedAds).removedAdParams,
                 compared = compared, daiZones = daiZones, newFingerprints = newFps, libraryMatches = matches,
-                adMs = adMs, compareBytes = bytes, tookMs = tookMs, error = error,
+                adMs = adMs, compareBytes = bytes, tookMs = tookMs, error = error, note = note,
             )
         )
     }
@@ -113,7 +113,9 @@ class AdAnalyzer(
                 var bytes = 0L
                 var compareError: String? = null
                 val s = settings.current()
-                if (file != null && allowCompare && s.compareSecondDownload && needsComparison(ep)) {
+                val decision = if (file != null) comparisonDecision(ep, file) else null
+                val note = decision?.note
+                if (file != null && allowCompare && s.compareSecondDownload && decision!!.needed) {
                     val r = runCatching { compareWithSecondDownload(ep, file, frames, currentlyPlaying) }
                         .onFailure { Log.w(TAG, "comparaison impossible", it); compareError = "comparaison : ${it.message}" }.getOrNull()
                     if (r != null) { frames = r.frames; daiZones = r.zones; bytes = r.bytes; compared = true }
@@ -123,7 +125,7 @@ class AdAnalyzer(
                 val newFps = discoverShared(ep, frames, keptFile)
                 val segs = applyLibrary(episodeId, frames)
                 episodes.setAdAnalysis(episodeId, AdAnalysisState.DONE)
-                log(episodeId, kind, compared, daiZones, newFps, segs, bytes, System.currentTimeMillis() - t0, compareError)
+                log(episodeId, kind, compared, daiZones, newFps, segs, bytes, System.currentTimeMillis() - t0, compareError, note)
                 Report(compared, daiZones, newFps, segs)
             } catch (t: Throwable) {
                 episodes.setAdAnalysis(episodeId, AdAnalysisState.FAILED)
@@ -133,11 +135,19 @@ class AdAnalyzer(
         }
     }
 
-    /** Pas de comparaison si l'hébergeur fournit déjà la version d'origine (Simplecast nettoyé). */
-    private suspend fun needsComparison(ep: EpisodeEntity): Boolean {
+    /**
+     * Faut-il comparer avec une seconde version ? Oui pour les hébergeurs à pubs insérées. Pour ceux qui donnent la
+     * version d'origine (Simplecast nettoyé), seulement si le fichier local a été pris avec pubs (téléchargé avant le
+     * nettoyage, ou repli sur l'URL d'origine) : la version propre révèle alors toutes ses pubs.
+     */
+    private suspend fun comparisonDecision(ep: EpisodeEntity, file: File): Decision {
         val s = settings.current()
-        val cleaned = AudioUrls.clean(ep.audioUrl, s.skipTrackingPrefixes, s.stripInsertedAds)
-        return !cleaned.removedAdParams
+        return decide(ep.audioUrl, ep.sourceUrl, file.length(), s.skipTrackingPrefixes, s.stripInsertedAds) { url ->
+            runCatching {
+                Http.client.newCall(Request.Builder().url(url).head().header("User-Agent", SECOND_UA).build()).execute()
+                    .use { r -> if (r.isSuccessful) r.header("Content-Length")?.toLongOrNull() else null }
+            }.getOrNull()
+        }
     }
 
     /**
@@ -193,7 +203,7 @@ class AdAnalyzer(
                 // Remplacement atomique du fichier téléchargé par la version sans (ou avec moins de) pubs.
                 val tmp = File(file.path + ".swap")
                 other.copyTo(tmp, overwrite = true)
-                if (!tmp.renameTo(file)) tmp.delete()
+                if (!tmp.renameTo(file)) tmp.delete() else episodes.setSourceUrl(ep.id, url)
                 return CompareResult(Mp3Frames.parse(file), segs.size, otherBytes)
             }
             return CompareResult(keep, segs.size, otherBytes)
@@ -323,6 +333,20 @@ class AdAnalyzer(
         prefs.edit().putBoolean("v061", true).apply()
     }
 
+    /**
+     * v0.6.2 : les fichiers pris avant le nettoyage des URL (Simplecast) peuvent contenir des pubs insérées
+     * alors que l'analyse les croyait propres. On les réanalyse une fois (la décision fait un HEAD sur la version propre).
+     */
+    suspend fun recheckUnknownSourcesV062(enqueue: suspend (Long) -> Unit) = withContext(Dispatchers.IO) {
+        val prefs = context.getSharedPreferences("ads_migrations", Context.MODE_PRIVATE)
+        if (prefs.getBoolean("v062", false)) return@withContext
+        val s = settings.current()
+        episodes.getFilesWithUnknownSource()
+            .filter { AudioUrls.clean(it.audioUrl, s.skipTrackingPrefixes, s.stripInsertedAds).removedAdParams }
+            .forEach { enqueue(it.id) }
+        prefs.edit().putBoolean("v062", true).apply()
+    }
+
     /** v0.5.1 : les blocs communs encore « à confirmer » (≥ 30 s) deviennent des pubs par défaut. */
     suspend fun promoteSharedUnknownToAds() = withContext(Dispatchers.IO) {
         val ids = ads.getFingerprints().filter { it.status == FingerprintStatus.UNKNOWN && it.origin == "shared" }.map { it.id }
@@ -368,8 +392,33 @@ class AdAnalyzer(
 
     private data class Quad(val keep: Mp3Frames, val keepFile: File, val drop: Mp3Frames, val dropFile: File)
 
+    data class Decision(val needed: Boolean, val note: String)
+
     companion object {
         private const val TAG = "AdAnalyzer"
+
+        /**
+         * Spec 09 AC16 — décision de comparaison (pure, testée).
+         * [sourceUrl] : URL réellement téléchargée (null = inconnue) ; [remoteSize] : taille de la version propre (HEAD).
+         */
+        fun decide(
+            audioUrl: String, sourceUrl: String?, localSize: Long, skipPrefixes: Boolean, stripAdParams: Boolean,
+            remoteSize: (String) -> Long?,
+        ): Decision {
+            val clean = AudioUrls.clean(audioUrl, skipPrefixes, stripAdParams)
+            if (!clean.removedAdParams) return Decision(true, "pubs insérées possibles : comparaison avec une 2e version")
+            if (sourceUrl != null) {
+                val src = AudioUrls.clean(sourceUrl, skipPrefixes, stripAdParams)
+                return if (src.removedAdParams) Decision(true, "fichier téléchargé avec pubs : comparé à la version propre")
+                else Decision(false, "fichier déjà propre (version sans pubs insérées)")
+            }
+            val remote = remoteSize(clean.url)
+            return when {
+                remote == null -> Decision(true, "origine du fichier inconnue : comparé à la version propre")
+                remote == localSize -> Decision(false, "fichier identique à la version propre")
+                else -> Decision(true, "fichier différent de la version propre (pris avec pubs) : comparé")
+            }
+        }
         /** User-Agent du second téléchargement : différent du premier pour obtenir d'autres pubs. */
         /** Seconde version demandée comme l'app Apple Podcasts : c'est la paire qui révèle le plus de pubs (Bill Simmons, 30/11). */
         const val SECOND_UA = "AppleCoreMedia/1.0.0.21A329 (iPhone; U; CPU OS 17_0 like Mac OS X; en_us)"

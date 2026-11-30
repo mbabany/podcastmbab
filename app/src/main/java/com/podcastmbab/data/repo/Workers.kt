@@ -91,6 +91,7 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
             if (!part.renameTo(target)) throw IOException("Renommage impossible")
             File(dir, "$id.url").delete()
             dao.updateDownload(id, DownloadState.DONE, 100, target.absolutePath)
+            dao.setSourceUrl(id, url)
             // Spec 09 : analyse des pubs (empreinte, comparaison, bibliothèque).
             runCatching { container.downloads.enqueueAnalysis(id) }
             // Les chapitres ID3 sont maintenant lisibles localement.
@@ -194,13 +195,14 @@ class AdBootstrapWorker(ctx: Context, params: WorkerParameters) : CoroutineWorke
                         resp.body!!.byteStream().use { inp -> part.outputStream().use { inp.copyTo(it, 1 shl 16) } }
                     }
                     part.renameTo(dest)
+                    dao.setSourceUrl(e.id, s.audioUrl(e.audioUrl))
                     dest
                 }
                 com.podcastmbab.ads.Mp3Frames.parse(file).save(c.ads.framesFile(e.id))
                 if (existing == null) c.downloads.keepForAnalysis(e.id, podcastId, file)
             }
             // Comparaisons entre épisodes, du plus récent au plus ancien (extraits pris dans les fichiers gardés).
-            for (e in recent.reversed()) c.ads.analyze(e.id, allowCompare = false, kind = "bootstrap") { c.player.state.value.episodeId }
+            for (e in recent.reversed()) c.ads.analyze(e.id, allowCompare = true, kind = "bootstrap") { c.player.state.value.episodeId }
             Result.success()
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e

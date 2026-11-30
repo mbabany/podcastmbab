@@ -4,7 +4,7 @@
 Gérer les podcasts suivis et leurs épisodes, toujours à jour.
 
 ## User stories
-- Je vois tous mes podcasts sous forme de grille.
+- Je vois tous mes podcasts sous forme de grille (pas de rangée « Reprendre » : le mini-lecteur suffit, v0.6.2).
 - J'ouvre un podcast et vois ses épisodes, du plus récent au plus ancien, avec leur état.
 - Je tire vers le bas pour rafraîchir.
 - Je vois un fil « Nouveautés » des épisodes publiés depuis mon abonnement, que je peux vider.

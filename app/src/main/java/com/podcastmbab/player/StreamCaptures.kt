@@ -92,6 +92,7 @@ class StreamCaptures(
                     val body = resp.body ?: throw IOException("Corps vide")
                     cap.totalLength = body.contentLength()
                     db.episodeDao().setStream(episodeId, file.path, false, System.currentTimeMillis())
+                    db.episodeDao().setSourceUrl(episodeId, url)
                     cap.headers.countDown()
                     FileOutputStream(file).use { out ->
                         body.byteStream().use { inp ->

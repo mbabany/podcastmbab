@@ -85,6 +85,7 @@ Sixième onglet de la barre du bas (seul le libellé de l'onglet actif s'affiche
 - **AC8** Un chapitre « Sponsor » est sauté si `skipAdChapters`, ignoré sinon. Un seek manuel dans un segment ne déclenche pas de saut.
 - **AC9** Un bloc commun plus court que `sharedAdMinSec` (20 s) est classé générique et n'est pas sauté ; au-delà, il est sauté automatiquement et peut être gardé.
 - **AC15** Les artefacts de jonction (zones < 10 s des deux côtés) ne sont jamais des pubs.
+- **AC16** (v0.6.2) L'URL réellement téléchargée est retenue (`episode.sourceUrl`). Pour un hébergeur à version propre (Simplecast), un fichier pris avec pubs (avant le nettoyage, repli sur l'URL d'origine, origine inconnue et taille ≠ version propre) est comparé à la version propre : ses pubs deviennent des zones « comparaison » et la version propre le remplace s'il n'est pas commencé. Au premier lancement de la v0.6.2, ces fichiers sont réanalysés une fois. L'Historique dit pourquoi il y a eu comparaison ou non.
 - **AC10** Supprimer un téléchargement le place en corbeille d'analyse (2 au plus par podcast) ; « Vider » le supprime définitivement.
 - **AC11** À l'abonnement, l'analyse est proposée une fois ; si elle est acceptée, les blocs communs aux 3 derniers épisodes sont dans la bibliothèque.
 - **AC12** En streaming analysé, le lecteur lit la capture pendant son téléchargement (y compris après un seek) et les segments `dai` / `fingerprint` s'appliquent. En streaming classique, seuls chapitres et pubs manuelles s'appliquent.

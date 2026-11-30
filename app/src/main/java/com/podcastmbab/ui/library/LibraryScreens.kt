@@ -46,12 +46,11 @@ import com.podcastmbab.ui.components.CenteredMessage
 import com.podcastmbab.ui.components.EpisodeRow
 import kotlinx.coroutines.launch
 
-/** Spec 03 — grille des abonnements + « Reprendre ». */
+/** Spec 03 — grille des abonnements (la reprise passe par le mini-lecteur). */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LibraryScreen(container: AppContainer, onOpenPodcast: (Long) -> Unit, onOpenEpisode: (Long) -> Unit) {
     val podcasts by remember { container.podcasts.observeSubscriptions() }.collectAsStateWithLifecycle(emptyList())
-    val inProgress by remember { container.podcasts.observeInProgress() }.collectAsStateWithLifecycle(emptyList())
     val newCounts by remember { container.podcasts.observeNewCounts() }.collectAsStateWithLifecycle(emptyList())
     val newByPodcast = newCounts.associate { it.podcastId to it.count }
     var refreshing by remember { mutableStateOf(false) }
@@ -67,27 +66,6 @@ fun LibraryScreen(container: AppContainer, onOpenPodcast: (Long) -> Unit, onOpen
         LazyVerticalGrid(GridCells.Adaptive(110.dp), Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp)) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Text("Bibliothèque", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(4.dp, 8.dp))
-            }
-            if (inProgress.isNotEmpty()) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    Column {
-                        Text("Reprendre", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(4.dp))
-                        LazyRow {
-                            items(inProgress.take(10), key = { it.episode.id }) { ewp ->
-                                Column(
-                                    Modifier.width(140.dp).padding(4.dp).clickable { onOpenEpisode(ewp.episode.id) },
-                                ) {
-                                    Artwork(ewp.episode.imageUrl ?: ewp.podcast.artworkUrl, 132.dp)
-                                    Text(ewp.episode.title, style = MaterialTheme.typography.labelMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                    Text(
-                                        "${Format.minutes(ewp.episode.durationMs - ewp.episode.positionMs)} restantes",
-                                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
             }
             if (podcasts.isEmpty()) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
