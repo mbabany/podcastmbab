@@ -2,6 +2,7 @@ package com.podcastmbab.ui.ads
 
 import android.text.format.Formatter
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -77,14 +78,19 @@ fun AnalysesScreen(container: AppContainer, onOpenEpisode: (Long) -> Unit, onOpe
     }
 
     // Raison réelle de l'attente de chaque analyse (file d'attente, réseau, Wi-Fi)
-    val analysisWorks by remember { WorkManager.getInstance(ctx).getWorkInfosByTagFlow(DownloadRepository.ANALYSIS_TAG) }
-        .collectAsStateWithLifecycle(emptyList())
-    val workByEpisode = analysisWorks.filter { !it.state.isFinished }.mapNotNull { w ->
-        w.tags.firstNotNullOfOrNull { t -> t.removePrefix("${DownloadRepository.ANALYSIS_TAG}-").takeIf { it != t }?.toLongOrNull() }?.let { it to w }
-    }.toMap()
     val cm = ctx.getSystemService(android.net.ConnectivityManager::class.java)
     val online = cm?.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
     val unmetered = online && cm?.isActiveNetworkMetered == false
+    val settingsNow by container.settings.settings.collectAsStateWithLifecycle(null)
+    fun queueLabel(episodeId: Long): String {
+        val st = settingsNow ?: return "dans la file"
+        val compare = st.compareSecondDownload && container.downloads.wantsCompare(episodeId)
+        return when {
+            compare && !online -> "en attente de réseau (comparaison)"
+            compare && !st.compareOnMobileData && !unmetered -> "en attente du Wi-Fi (comparaison en données mobiles désactivée)"
+            else -> "dans la file (une analyse à la fois)"
+        }
+    }
     fun waitLabel(w: WorkInfo?): String = when {
         w == null -> "dans la file"
         w.state == WorkInfo.State.RUNNING -> "dans la file (une analyse à la fois)"
@@ -97,14 +103,31 @@ fun AnalysesScreen(container: AppContainer, onOpenEpisode: (Long) -> Unit, onOpe
     val queued = running.filter { it.episode.adAnalysis != com.podcastmbab.data.db.AdAnalysisState.RUNNING }
     val shownQueue = queued.take(MAX_QUEUE_SHOWN)
 
+    val steps by container.ads.progress.steps.collectAsStateWithLifecycle()
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var confirmCancelAll by remember { mutableStateOf(false) }
+
     val activeCaptures = captures.filter { !it.value.done && it.value.error == null }
     val activeBoots = bootstraps.filter { it.state == WorkInfo.State.RUNNING || it.state == WorkInfo.State.ENQUEUED }
+
+    if (confirmCancelAll) androidx.compose.material3.AlertDialog(
+        onDismissRequest = { confirmCancelAll = false },
+        title = { Text("Annuler toutes les analyses ?") },
+        text = { Text("${running.size} analyse(s) et ${activeBoots.size} initialisation(s). Elles ne seront pas relancées automatiquement ; « Analyser » les relance pour un podcast.") },
+        confirmButton = { TextButton(onClick = { confirmCancelAll = false; scope.launch { container.downloads.cancelAllAnalyses() } }) { Text("Tout annuler") } },
+        dismissButton = { TextButton(onClick = { confirmCancelAll = false }) { Text("Non") } },
+    )
 
     LazyColumn(Modifier.fillMaxSize()) {
         item { Text("Analyses", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(16.dp)) }
 
         // ---------------------------------------------------------------- En cours
-        item { Header("En cours") }
+        item {
+            Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) { Header("En cours") }
+                if (running.isNotEmpty() || activeBoots.isNotEmpty()) TextButton(onClick = { confirmCancelAll = true }) { Text("Tout annuler") }
+            }
+        }
         if (running.isEmpty() && activeCaptures.isEmpty() && activeBoots.isEmpty()) item {
             Muted("Aucune analyse en cours.")
         }
@@ -121,20 +144,24 @@ fun AnalysesScreen(container: AppContainer, onOpenEpisode: (Long) -> Unit, onOpe
         }
         items(activeBoots, key = { it.id.toString() }) { w ->
             val pid = w.tags.firstNotNullOfOrNull { t -> t.removePrefix("${DownloadRepository.BOOTSTRAP_TAG}-").takeIf { it != t }?.toLongOrNull() }
-            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
-                Text("Initialisation · ${pid?.let { titles[it] } ?: "podcast"}", style = MaterialTheme.typography.bodyMedium)
-                Muted(if (w.state == WorkInfo.State.RUNNING) "3 derniers épisodes : téléchargement et comparaison entre eux…" else waitLabel(w).replaceFirstChar { it.uppercase() }, padding = false)
-            }
+            val step = pid?.let { steps[com.podcastmbab.ads.AnalysisProgress.boot(it)] }
+            AnalysisItem(
+                title = "Initialisation · ${pid?.let { titles[it] } ?: "podcast"}",
+                status = if (w.state == WorkInfo.State.RUNNING) step?.label ?: "3 derniers épisodes : téléchargement et comparaison entre eux…"
+                else waitLabel(w).replaceFirstChar { it.uppercase() },
+                step = step,
+                onCancel = { if (pid != null) container.downloads.cancelBootstrap(pid) else WorkManager.getInstance(ctx).cancelWorkById(w.id) },
+            )
         }
         items(runningNow + shownQueue, key = { "ep${it.episode.id}" }) { ewp ->
-            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
-                Text(ewp.episode.title, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Muted(
-                    "${ewp.podcast.title} · " + if (ewp.episode.adAnalysis == com.podcastmbab.data.db.AdAnalysisState.RUNNING)
-                        "analyse en cours (empreintes, comparaison, bibliothèque)" else waitLabel(workByEpisode[ewp.episode.id]),
-                    padding = false,
-                )
-            }
+            val isRunning = ewp.episode.adAnalysis == com.podcastmbab.data.db.AdAnalysisState.RUNNING
+            val step = steps[com.podcastmbab.ads.AnalysisProgress.ep(ewp.episode.id)]
+            AnalysisItem(
+                title = ewp.episode.title,
+                status = "${ewp.podcast.title} · " + if (isRunning) step?.label ?: "analyse en cours" else queueLabel(ewp.episode.id),
+                step = if (isRunning) step else null,
+                onCancel = { scope.launch { container.downloads.cancelAnalysis(ewp.episode.id) } },
+            )
         }
         if (queued.size > shownQueue.size) item {
             Muted("… et ${queued.size - shownQueue.size} autre(s) dans la file (une analyse à la fois)")
@@ -309,3 +336,25 @@ private fun Method(title: String, text: String) {
 }
 
 private const val MAX_QUEUE_SHOWN = 15
+
+/** Une analyse en cours ou en file : titre, étape, barre de progression (octets ou %), bouton Annuler. Spec 09 AC19. */
+@Composable
+fun AnalysisItem(title: String, status: String, step: com.podcastmbab.ads.AnalysisProgress.Step?, onCancel: () -> Unit) {
+    val ctx = LocalContext.current
+    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Muted(status, padding = false)
+            val f = step?.fraction
+            if (step != null) {
+                if (f != null) LinearProgressIndicator(progress = { f }, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp))
+                else LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp))
+                if (step.bytes) Muted(
+                    Formatter.formatShortFileSize(ctx, step.done) + (if (step.total > 0) " / " + Formatter.formatShortFileSize(ctx, step.total) else ""),
+                    padding = false,
+                ) else if (f != null) Muted("${(f * 100).toInt()} %", padding = false)
+            }
+        }
+        TextButton(onClick = onCancel) { Text("Annuler") }
+    }
+}

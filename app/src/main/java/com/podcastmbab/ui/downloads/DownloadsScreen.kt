@@ -59,14 +59,30 @@ fun DownloadsScreen(container: AppContainer, playerState: PlayerUiState, onOpenE
     val totalBytes = sizes.values.sum()
     val ctx = LocalContext.current
     var confirmDeleteAll by remember { mutableStateOf(false) }
+    val steps by container.ads.progress.steps.collectAsStateWithLifecycle()
+    val analysisSteps = steps.values.sortedBy { it.key }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
 
     LazyColumn(Modifier.fillMaxSize()) {
         item { Text("Téléchargements", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(16.dp)) }
-        if (all.isEmpty()) item { CenteredMessage("Aucun téléchargement. Utilisez l'icône ⬇ sur un épisode.") }
+        if (all.isEmpty() && analysisSteps.isEmpty()) item { CenteredMessage("Aucun téléchargement. Utilisez l'icône ⬇ sur un épisode.") }
 
         if (active.isNotEmpty()) {
             item { SectionHeader("En cours (${active.size})") }
             items(active, key = { it.episode.id }) { ewp -> ActiveRow(container, ewp, onOpenEpisode) }
+        }
+
+        // Spec 09 AC19 : téléchargements et décodages faits pour l'analyse des pubs (sinon ça paraît bloqué)
+        if (analysisSteps.isNotEmpty()) {
+            item { SectionHeader("Pour l'analyse des pubs (${analysisSteps.size})") }
+            items(analysisSteps, key = { it.key }) { st ->
+                com.podcastmbab.ui.ads.AnalysisItem(st.title, st.label, st) {
+                    val id = st.key.substringAfter('-').toLongOrNull()
+                    if (id != null) scope.launch {
+                        if (st.key.startsWith("boot-")) container.downloads.cancelBootstrap(id) else container.downloads.cancelAnalysis(id)
+                    }
+                }
+            }
         }
 
         if (done.isNotEmpty()) {

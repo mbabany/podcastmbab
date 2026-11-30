@@ -2,6 +2,7 @@ package com.podcastmbab
 
 import com.podcastmbab.ads.FrameAligner
 import com.podcastmbab.ads.Mp3Frames
+import com.podcastmbab.ads.copyWithProgress
 import com.podcastmbab.player.SkipEngine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -121,5 +122,21 @@ class AdsEngineTest {
         assertEquals(true, d(null, 100_000_000, null).needed)
         // Megaphone : toujours comparé
         assertEquals(true, com.podcastmbab.ads.AdAnalyzer.decide("https://traffic.megaphone.fm/RIN1.mp3", null, 1, true, true, noHead).needed)
+    }
+
+    // 09 AC19 : progression des téléchargements d'analyse, et arrêt possible entre deux blocs
+    @Test fun copyWithProgressReportsAndCancels() {
+        val data = ByteArray(1_000_000) { it.toByte() }
+        val seen = ArrayList<Long>()
+        val out = ByteArrayOutputStream()
+        val n = ByteArrayInputStream(data).copyWithProgress(out, { false }) { b -> seen += b }
+        assertEquals(1_000_000L, n)
+        assertEquals(1_000_000L, seen.last())
+        assertTrue(seen.size in 3..6)
+        var calls = 0
+        try {
+            ByteArrayInputStream(data).copyWithProgress(ByteArrayOutputStream(), { ++calls > 3 }) {}
+            org.junit.Assert.fail("annulation attendue")
+        } catch (e: java.util.concurrent.CancellationException) { /* attendu */ }
     }
 }

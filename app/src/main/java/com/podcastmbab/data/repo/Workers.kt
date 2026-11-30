@@ -12,6 +12,7 @@ import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.podcastmbab.PodcastMbabApp
 import com.podcastmbab.R
+import com.podcastmbab.ads.copyWithProgress
 import com.podcastmbab.data.db.DownloadState
 import com.podcastmbab.data.remote.Http
 import kotlinx.coroutines.Dispatchers
@@ -179,6 +180,60 @@ class AdAnalysisWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker
 }
 
 /**
+ * Spec 09 AC19 — file d'analyse des pubs : une seule tâche traite les épisodes « en attente » un par un (le plus récent
+ * d'abord). Les comparaisons qui exigent un réseau absent (Wi-Fi seul) sont reportées : la file est relancée quand il revient.
+ */
+class AnalysisQueueWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
+    override suspend fun doWork(): Result {
+        val c = (applicationContext as PodcastMbabApp).container
+        val dao = c.db.episodeDao()
+        runCatching { setForeground(analysisForeground(applicationContext, "Analyse des pubs…")) }
+        val tried = HashSet<Long>()
+        var waitFor: androidx.work.NetworkType? = null
+        while (!isStopped) {
+            val next = dao.getAnalysesInProgress()
+                .filter { it.adAnalysis == com.podcastmbab.data.db.AdAnalysisState.PENDING && it.id !in tried }
+                .maxByOrNull { it.pubDate } ?: break
+            tried += next.id
+            val s = c.settings.current()
+            val compare = s.compareSecondDownload && c.downloads.wantsCompare(next.id)
+            if (compare) {
+                val net = networkNow(applicationContext)
+                val needed = if (s.compareOnMobileData) androidx.work.NetworkType.CONNECTED else androidx.work.NetworkType.UNMETERED
+                val ok = when (needed) {
+                    androidx.work.NetworkType.CONNECTED -> net.online
+                    else -> net.unmetered
+                }
+                if (!ok) { waitFor = needed; continue }
+            }
+            try {
+                c.ads.analyze(next.id, allowCompare = compare) { c.player.state.value.episodeId }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                if (isStopped) throw e // arrêt de la file ; sinon annulation de cet épisode seulement
+            } catch (e: Exception) {
+                // L'échec est noté sur l'épisode (FAILED) ; on passe au suivant.
+            }
+            if (dao.get(next.id)?.adAnalysis == com.podcastmbab.data.db.AdAnalysisState.PENDING) {
+                dao.setAdAnalysis(next.id, com.podcastmbab.data.db.AdAnalysisState.FAILED) // rien à analyser (fichier absent)
+            }
+        }
+        if (isStopped) return Result.retry()
+        waitFor?.let { c.downloads.kickAnalysisQueueWhen(it) }
+        return Result.success()
+    }
+
+    override suspend fun getForegroundInfo(): ForegroundInfo = analysisForeground(applicationContext, "Analyse des pubs…")
+}
+
+data class NetworkNow(val online: Boolean, val unmetered: Boolean)
+
+fun networkNow(ctx: Context): NetworkNow {
+    val cm = ctx.getSystemService(android.net.ConnectivityManager::class.java) ?: return NetworkNow(false, false)
+    val online = cm.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+    return NetworkNow(online, online && !cm.isActiveNetworkMetered)
+}
+
+/**
  * Spec 09 étape 3 — initialisation de la bibliothèque à l'abonnement (si acceptée) : télécharge les
  * [EPISODES] derniers épisodes en corbeille d'analyse, enregistre leurs empreintes et cherche les blocs communs.
  */
@@ -190,18 +245,33 @@ class AdBootstrapWorker(ctx: Context, params: WorkerParameters) : CoroutineWorke
         val dao = c.db.episodeDao()
         val recent = dao.getRecent(podcastId, EPISODES).reversed() // du plus ancien au plus récent
         val s = c.settings.current()
+        val key = com.podcastmbab.ads.AnalysisProgress.boot(podcastId)
+        val title = c.db.podcastDao().get(podcastId)?.title ?: "Podcast"
         try {
-            for (e in recent) {
+            for ((k, e) in recent.withIndex()) {
                 if (isStopped) return@withContext Result.failure()
                 if (c.ads.framesFile(e.id).exists()) continue
                 val existing = (e.localPath ?: e.analysisPath)?.let(::File)?.takeIf { it.exists() }
                 val file = existing ?: run {
                     val dest = File(c.downloads.analysisDir, "${e.id}.mp3")
                     val part = File(dest.path + ".part")
-                    Http.client.newCall(Request.Builder().url(s.audioUrl(e.audioUrl)).build()).execute().use { resp ->
-                        if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
-                        resp.body!!.byteStream().use { inp -> part.outputStream().use { inp.copyTo(it, 1 shl 16) } }
-                    }
+                    try {
+                        Http.client.newCall(Request.Builder().url(s.audioUrl(e.audioUrl)).build()).execute().use { resp ->
+                            if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
+                            val total = resp.body!!.contentLength()
+                            resp.body!!.byteStream().use { inp ->
+                                part.outputStream().use { out ->
+                                    inp.copyWithProgress(out, { isStopped }) { n ->
+                                        c.ads.progress.set(
+                                            com.podcastmbab.ads.AnalysisProgress.Step(
+                                                key, title, "Initialisation : téléchargement de l'épisode ${k + 1}/${recent.size}", n, total, bytes = true,
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    } catch (t: Throwable) { part.delete(); throw t }
                     part.renameTo(dest)
                     dao.setSourceUrl(e.id, s.audioUrl(e.audioUrl))
                     dest
@@ -210,12 +280,15 @@ class AdBootstrapWorker(ctx: Context, params: WorkerParameters) : CoroutineWorke
                 if (existing == null) c.downloads.keepForAnalysis(e.id, podcastId, file)
             }
             // Comparaisons entre épisodes, du plus récent au plus ancien (extraits pris dans les fichiers gardés).
+            c.ads.progress.set(com.podcastmbab.ads.AnalysisProgress.Step(key, title, "Initialisation : analyse des ${recent.size} épisodes (voir ci-dessous)"))
             for (e in recent.reversed()) c.ads.analyze(e.id, allowCompare = true, kind = "bootstrap") { c.player.state.value.episodeId }
             Result.success()
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (runAttemptCount < 2) Result.retry() else Result.failure()
+            if (isStopped) Result.failure() else if (runAttemptCount < 2) Result.retry() else Result.failure()
+        } finally {
+            c.ads.progress.clear(key)
         }
     }
 

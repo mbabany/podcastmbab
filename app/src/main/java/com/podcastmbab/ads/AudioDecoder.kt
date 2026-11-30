@@ -11,7 +11,7 @@ import java.nio.ByteOrder
 object AudioDecoder {
     private const val TIMEOUT_US = 10_000L
 
-    fun print(file: File, isCancelled: () -> Boolean = { false }): AudioPrint {
+    fun print(file: File, isCancelled: () -> Boolean = { false }, onProgress: (permille: Int) -> Unit = {}): AudioPrint {
         val ex = MediaExtractor()
         try {
             ex.setDataSource(file.path)
@@ -20,6 +20,8 @@ object AudioDecoder {
             } ?: error("Pas de piste audio")
             ex.selectTrack(track)
             val fmt = ex.getTrackFormat(track)
+            val durationUs = if (fmt.containsKey(MediaFormat.KEY_DURATION)) fmt.getLong(MediaFormat.KEY_DURATION) else 0L
+            var lastPermille = -1
             val codec = MediaCodec.createDecoderByType(fmt.getString(MediaFormat.KEY_MIME)!!)
             try {
                 codec.configure(fmt, null, null, 0)
@@ -33,7 +35,7 @@ object AudioDecoder {
                 var shorts = ShortArray(0)
                 var floats = FloatArray(0)
                 while (true) {
-                    if (isCancelled()) error("Annulé")
+                    if (isCancelled()) throw java.util.concurrent.CancellationException("Annulé")
                     if (!inputDone) {
                         val i = codec.dequeueInputBuffer(TIMEOUT_US)
                         if (i >= 0) {
@@ -44,6 +46,10 @@ object AudioDecoder {
                                 inputDone = true
                             } else {
                                 codec.queueInputBuffer(i, 0, n, ex.sampleTime, 0)
+                                if (durationUs > 0) {
+                                    val pm = (ex.sampleTime * 1000 / durationUs).toInt().coerceIn(0, 1000)
+                                    if (pm != lastPermille) { lastPermille = pm; onProgress(pm) }
+                                }
                                 ex.advance()
                             }
                         }

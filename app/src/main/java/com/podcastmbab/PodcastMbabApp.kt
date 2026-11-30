@@ -24,8 +24,10 @@ class PodcastMbabApp : Application() {
                 container.db.episodeDao().getDownloadedNotAnalyzed().forEach { container.downloads.enqueueAnalysis(it.id) }
             }
             // Réglages réseau des pubs (et démarrage) → analyses en attente remises d'accord avec les réglages.
+            var first = true
             container.settings.settings.map { it.compareOnMobileData to it.compareSecondDownload }.distinctUntilChanged().collect {
-                runCatching { container.downloads.reconcileAnalyses() }
+                runCatching { container.downloads.resumeAnalyses(atStartup = first) }
+                first = false
             }
         }
         MainScope().launch {

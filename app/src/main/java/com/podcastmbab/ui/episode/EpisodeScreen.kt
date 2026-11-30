@@ -164,6 +164,7 @@ private fun AdsSection(container: AppContainer, e: com.podcastmbab.data.db.Episo
         com.podcastmbab.data.db.AdAnalysisState.PENDING -> "Analyse des pubs en attente (voir l'onglet Analyses)…"
         com.podcastmbab.data.db.AdAnalysisState.RUNNING -> "Analyse des pubs en cours…"
         com.podcastmbab.data.db.AdAnalysisState.FAILED -> "Analyse des pubs impossible pour l'instant."
+        com.podcastmbab.data.db.AdAnalysisState.CANCELLED -> "Analyse des pubs annulée."
         else -> null
     }
     if (segments.isEmpty() && status == null) return

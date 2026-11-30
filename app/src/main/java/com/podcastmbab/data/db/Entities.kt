@@ -111,7 +111,8 @@ data class ChapterEntity(
     val isAd: Boolean = false,
 )
 
-enum class AdAnalysisState { NONE, PENDING, RUNNING, DONE, FAILED }
+/** CANCELLED : annulée par l'utilisateur (pas relancée automatiquement). */
+enum class AdAnalysisState { NONE, PENDING, RUNNING, DONE, FAILED, CANCELLED }
 
 /** Origine d'un segment de pub (spec 09). */
 /** AUDIO : reconnu par l'empreinte du son (passage réencodé), v0.7. */

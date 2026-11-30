@@ -128,50 +128,85 @@ class DownloadRepository(
         wm.enqueueUniquePeriodicWork("refresh", ExistingPeriodicWorkPolicy.UPDATE, req)
     }
 
-    /** Réseau exigé par une analyse, d'après les réglages ACTUELS (sans comparaison : aucun). */
-    private suspend fun analysisNetwork(compare: Boolean): NetworkType {
-        val s = settings.current()
-        return when {
-            !compare || !s.compareSecondDownload -> NetworkType.NOT_REQUIRED
-            s.compareOnMobileData -> NetworkType.CONNECTED
-            else -> NetworkType.UNMETERED
-        }
-    }
-
     private suspend fun bootstrapNetwork(): NetworkType =
         if (settings.current().compareOnMobileData) NetworkType.CONNECTED else NetworkType.UNMETERED
 
-    /** Lance l'analyse des pubs d'un épisode téléchargé (comparaison réseau selon les réglages). */
-    suspend fun enqueueAnalysis(episodeId: Long, compare: Boolean = true, replace: Boolean = false) {
+    // ---------------------------------------------------------------- File d'analyse (v0.7.2)
+    // Une seule tâche WorkManager traite les épisodes « en attente » un par un : des dizaines d'analyses en file
+    // occupaient sinon les places du planificateur et retardaient les vrais téléchargements.
+
+    private val queuePrefs get() = context.getSharedPreferences("analysis_queue", Context.MODE_PRIVATE)
+
+    /** L'analyse en attente de cet épisode doit-elle comparer avec une seconde version ? */
+    fun wantsCompare(episodeId: Long): Boolean =
+        episodeId.toString() !in (queuePrefs.getStringSet(NO_COMPARE_KEY, emptySet()) ?: emptySet())
+
+    private fun setCompare(episodeId: Long, compare: Boolean) {
+        val set = HashSet(queuePrefs.getStringSet(NO_COMPARE_KEY, emptySet()) ?: emptySet())
+        if (compare) set.remove(episodeId.toString()) else set.add(episodeId.toString())
+        queuePrefs.edit().putStringSet(NO_COMPARE_KEY, set).apply()
+    }
+
+    /** Met un épisode dans la file d'analyse des pubs (comparaison réseau selon les réglages). */
+    suspend fun enqueueAnalysis(episodeId: Long, compare: Boolean = true) {
+        val current = episodes.get(episodeId)?.adAnalysis
+        // Une comparaison déjà demandée pour une analyse en attente n'est pas retirée.
+        if (!(current == com.podcastmbab.data.db.AdAnalysisState.PENDING && !compare && wantsCompare(episodeId))) setCompare(episodeId, compare)
         episodes.setAdAnalysis(episodeId, com.podcastmbab.data.db.AdAnalysisState.PENDING)
-        val req = OneTimeWorkRequestBuilder<AdAnalysisWorker>()
-            .setInputData(workDataOf(AdAnalysisWorker.KEY_EPISODE to episodeId, AdAnalysisWorker.KEY_COMPARE to compare))
-            .addTag(ANALYSIS_TAG)
-            .addTag("$ANALYSIS_TAG-$episodeId")
-            .apply { if (!compare) addTag(NO_COMPARE_TAG) }
-            .setConstraints(Constraints.Builder().setRequiredNetworkType(analysisNetwork(compare)).setRequiresStorageNotLow(true).build())
-            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 1, TimeUnit.MINUTES)
+        kickAnalysisQueue()
+    }
+
+    /** Démarre (ou prolonge) la file d'analyse. */
+    fun kickAnalysisQueue() {
+        val req = OneTimeWorkRequestBuilder<AnalysisQueueWorker>()
+            .addTag(QUEUE_TAG)
+            .setConstraints(Constraints.Builder().setRequiresStorageNotLow(true).build())
             .build()
-        wm.enqueueUniqueWork("adanalysis-$episodeId", if (replace) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP, req)
+        wm.enqueueUniqueWork(QUEUE_NAME, ExistingWorkPolicy.APPEND_OR_REPLACE, req)
+    }
+
+    /** Relance la file quand le réseau exigé pour les comparaisons restantes sera là. */
+    fun kickAnalysisQueueWhen(network: NetworkType) {
+        val req = OneTimeWorkRequestBuilder<AnalysisQueueWorker>()
+            .addTag(QUEUE_TAG)
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(network).setRequiresStorageNotLow(true).build())
+            .build()
+        wm.enqueueUniqueWork(QUEUE_NET_NAME, ExistingWorkPolicy.REPLACE, req)
+    }
+
+    private val ads get() = (context.applicationContext as com.podcastmbab.PodcastMbabApp).container.ads
+
+    /** Annule l'analyse d'un épisode (en file ou en cours) ; elle ne sera pas relancée automatiquement. */
+    suspend fun cancelAnalysis(episodeId: Long) {
+        episodes.setAdAnalysis(episodeId, com.podcastmbab.data.db.AdAnalysisState.CANCELLED)
+        ads.cancelRunning(episodeId)
+        wm.cancelUniqueWork("adanalysis-$episodeId") // tâches des versions précédentes
+    }
+
+    fun cancelBootstrap(podcastId: Long) { wm.cancelUniqueWork("adbootstrap-$podcastId") }
+
+    /** Annule toutes les analyses et initialisations (en file ou en cours). */
+    suspend fun cancelAllAnalyses() {
+        wm.cancelAllWorkByTag(BOOTSTRAP_TAG)
+        for (e in episodes.getAnalysesInProgress()) cancelAnalysis(e.id)
+        wm.cancelAllWorkByTag(ANALYSIS_TAG)
+        ads.cancelAllRunning()
     }
 
     /**
-     * Remet les analyses en attente d'accord avec les réglages actuels (ex. données mobiles autorisées après coup :
-     * une analyse mise en file avec « Wi-Fi requis » le gardait indéfiniment) et relance celles qui ont été perdues.
-     * Appelé au démarrage et quand un réglage réseau des pubs change.
+     * Démarrage et changement des réglages réseau des pubs : retire les tâches d'analyse individuelles des versions
+     * précédentes (elles encombraient le planificateur), remet en file les analyses interrompues, relance la file,
+     * et remet les initialisations en attente d'accord avec le réseau exigé.
      */
-    suspend fun reconcileAnalyses() = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+    suspend fun resumeAnalyses(atStartup: Boolean) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        wm.cancelAllWorkByTag(ANALYSIS_TAG)
         for (e in episodes.getAnalysesInProgress()) {
-            val infos = runCatching { wm.getWorkInfosForUniqueWork("adanalysis-${e.id}").get() }.getOrDefault(emptyList())
-            val live = infos.firstOrNull { !it.state.isFinished }
-            when {
-                live == null -> enqueueAnalysis(e.id, compare = true, replace = true)
-                live.state == androidx.work.WorkInfo.State.ENQUEUED -> {
-                    val compare = NO_COMPARE_TAG !in live.tags
-                    if (live.constraints.requiredNetworkType != analysisNetwork(compare)) enqueueAnalysis(e.id, compare, replace = true)
-                }
+            wm.cancelUniqueWork("adanalysis-${e.id}")
+            if (atStartup && e.adAnalysis == com.podcastmbab.data.db.AdAnalysisState.RUNNING) {
+                episodes.setAdAnalysis(e.id, com.podcastmbab.data.db.AdAnalysisState.PENDING)
             }
         }
+        kickAnalysisQueue()
         val boots = runCatching { wm.getWorkInfosByTag(BOOTSTRAP_TAG).get() }.getOrDefault(emptyList())
         for (w in boots) {
             if (w.state != androidx.work.WorkInfo.State.ENQUEUED) continue
@@ -201,7 +236,10 @@ class DownloadRepository(
         const val KEEP_PER_PODCAST = 2
         const val BOOTSTRAP_TAG = "adbootstrap"
         const val ANALYSIS_TAG = "adanalysis"
-        const val NO_COMPARE_TAG = "adanalysis-nocompare"
+        const val QUEUE_TAG = "adqueue"
+        const val QUEUE_NAME = "adanalysis-queue"
+        const val QUEUE_NET_NAME = "adanalysis-queue-net"
+        private const val NO_COMPARE_KEY = "nocompare"
         const val TAG = "download"
         fun workName(id: Long) = "download-$id"
     }
