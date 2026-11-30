@@ -135,6 +135,9 @@ interface EpisodeDao {
     @Query("SELECT * FROM episode WHERE adAnalysis IN ('PENDING', 'RUNNING') ORDER BY adAnalysis DESC")
     fun observeAnalysesInProgress(): Flow<List<EpisodeWithPodcast>>
 
+    @Query("SELECT * FROM episode WHERE adAnalysis IN ('PENDING', 'RUNNING')")
+    suspend fun getAnalysesInProgress(): List<EpisodeEntity>
+
     @Query("UPDATE episode SET sourceUrl = :url WHERE id = :id")
     suspend fun setSourceUrl(id: Long, url: String?)
 

@@ -128,43 +128,80 @@ class DownloadRepository(
         wm.enqueueUniquePeriodicWork("refresh", ExistingPeriodicWorkPolicy.UPDATE, req)
     }
 
-    /** Lance l'analyse des pubs d'un épisode téléchargé (comparaison réseau selon les réglages). */
-    suspend fun enqueueAnalysis(episodeId: Long, compare: Boolean = true) {
+    /** Réseau exigé par une analyse, d'après les réglages ACTUELS (sans comparaison : aucun). */
+    private suspend fun analysisNetwork(compare: Boolean): NetworkType {
         val s = settings.current()
-        val network = when {
+        return when {
             !compare || !s.compareSecondDownload -> NetworkType.NOT_REQUIRED
             s.compareOnMobileData -> NetworkType.CONNECTED
             else -> NetworkType.UNMETERED
         }
+    }
+
+    private suspend fun bootstrapNetwork(): NetworkType =
+        if (settings.current().compareOnMobileData) NetworkType.CONNECTED else NetworkType.UNMETERED
+
+    /** Lance l'analyse des pubs d'un épisode téléchargé (comparaison réseau selon les réglages). */
+    suspend fun enqueueAnalysis(episodeId: Long, compare: Boolean = true, replace: Boolean = false) {
         episodes.setAdAnalysis(episodeId, com.podcastmbab.data.db.AdAnalysisState.PENDING)
         val req = OneTimeWorkRequestBuilder<AdAnalysisWorker>()
             .setInputData(workDataOf(AdAnalysisWorker.KEY_EPISODE to episodeId, AdAnalysisWorker.KEY_COMPARE to compare))
-            .setConstraints(Constraints.Builder().setRequiredNetworkType(network).setRequiresStorageNotLow(true).build())
+            .addTag(ANALYSIS_TAG)
+            .addTag("$ANALYSIS_TAG-$episodeId")
+            .apply { if (!compare) addTag(NO_COMPARE_TAG) }
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(analysisNetwork(compare)).setRequiresStorageNotLow(true).build())
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 1, TimeUnit.MINUTES)
             .build()
-        wm.enqueueUniqueWork("adanalysis-$episodeId", ExistingWorkPolicy.KEEP, req)
+        wm.enqueueUniqueWork("adanalysis-$episodeId", if (replace) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP, req)
+    }
+
+    /**
+     * Remet les analyses en attente d'accord avec les réglages actuels (ex. données mobiles autorisées après coup :
+     * une analyse mise en file avec « Wi-Fi requis » le gardait indéfiniment) et relance celles qui ont été perdues.
+     * Appelé au démarrage et quand un réglage réseau des pubs change.
+     */
+    suspend fun reconcileAnalyses() = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        for (e in episodes.getAnalysesInProgress()) {
+            val infos = runCatching { wm.getWorkInfosForUniqueWork("adanalysis-${e.id}").get() }.getOrDefault(emptyList())
+            val live = infos.firstOrNull { !it.state.isFinished }
+            when {
+                live == null -> enqueueAnalysis(e.id, compare = true, replace = true)
+                live.state == androidx.work.WorkInfo.State.ENQUEUED -> {
+                    val compare = NO_COMPARE_TAG !in live.tags
+                    if (live.constraints.requiredNetworkType != analysisNetwork(compare)) enqueueAnalysis(e.id, compare, replace = true)
+                }
+            }
+        }
+        val boots = runCatching { wm.getWorkInfosByTag(BOOTSTRAP_TAG).get() }.getOrDefault(emptyList())
+        for (w in boots) {
+            if (w.state != androidx.work.WorkInfo.State.ENQUEUED) continue
+            if (w.constraints.requiredNetworkType == bootstrapNetwork()) continue
+            val pid = w.tags.firstNotNullOfOrNull { t -> t.removePrefix("$BOOTSTRAP_TAG-").takeIf { it != t }?.toLongOrNull() } ?: continue
+            enqueueBootstrap(pid, replace = true)
+        }
     }
 
     /** Spec 09 étape 3 : initialisation de la bibliothèque d'un podcast (acceptée par l'utilisateur). */
-    suspend fun enqueueBootstrap(podcastId: Long) {
-        val s = settings.current()
+    suspend fun enqueueBootstrap(podcastId: Long, replace: Boolean = false) {
         val req = OneTimeWorkRequestBuilder<AdBootstrapWorker>()
             .setInputData(workDataOf(AdBootstrapWorker.KEY_PODCAST to podcastId))
             .addTag(BOOTSTRAP_TAG)
             .addTag("$BOOTSTRAP_TAG-$podcastId")
             .setConstraints(
                 Constraints.Builder()
-                    .setRequiredNetworkType(if (s.compareOnMobileData) NetworkType.CONNECTED else NetworkType.UNMETERED)
+                    .setRequiredNetworkType(bootstrapNetwork())
                     .setRequiresStorageNotLow(true).build()
             )
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 1, TimeUnit.MINUTES)
             .build()
-        wm.enqueueUniqueWork("adbootstrap-$podcastId", ExistingWorkPolicy.KEEP, req)
+        wm.enqueueUniqueWork("adbootstrap-$podcastId", if (replace) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP, req)
     }
 
     companion object {
         const val KEEP_PER_PODCAST = 2
         const val BOOTSTRAP_TAG = "adbootstrap"
+        const val ANALYSIS_TAG = "adanalysis"
+        const val NO_COMPARE_TAG = "adanalysis-nocompare"
         const val TAG = "download"
         fun workName(id: Long) = "download-$id"
     }

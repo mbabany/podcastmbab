@@ -15,13 +15,17 @@ class PodcastMbabApp : Application() {
         CrashReporter.install(this)
         container = AppContainer(this)
         MainScope().launch {
-            // Spec 09 : épisodes téléchargés avant la v0.5, jamais analysés.
+            // Spec 09 : migrations ponctuelles, puis épisodes téléchargés jamais analysés.
             runCatching { container.ads.promoteSharedUnknownToAds() }
             runCatching { container.ads.fixFalsePositivesV061() }
             runCatching { container.ads.recheckUnknownSourcesV062 { container.downloads.enqueueAnalysis(it) } }
             runCatching { container.ads.printExistingV07 { container.downloads.enqueueAnalysis(it, compare = false) } }
             runCatching {
                 container.db.episodeDao().getDownloadedNotAnalyzed().forEach { container.downloads.enqueueAnalysis(it.id) }
+            }
+            // Réglages réseau des pubs (et démarrage) → analyses en attente remises d'accord avec les réglages.
+            container.settings.settings.map { it.compareOnMobileData to it.compareSecondDownload }.distinctUntilChanged().collect {
+                runCatching { container.downloads.reconcileAnalyses() }
             }
         }
         MainScope().launch {

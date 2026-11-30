@@ -161,7 +161,7 @@ private fun AdsSection(container: AppContainer, e: com.podcastmbab.data.db.Episo
     val settings by remember { container.settings.settings }.collectAsStateWithLifecycle(com.podcastmbab.data.repo.Settings())
     val isLocal = e.localPath != null || e.streamPath != null
     val status = when (e.adAnalysis) {
-        com.podcastmbab.data.db.AdAnalysisState.PENDING -> "Analyse des pubs en attente (réseau)…"
+        com.podcastmbab.data.db.AdAnalysisState.PENDING -> "Analyse des pubs en attente (voir l'onglet Analyses)…"
         com.podcastmbab.data.db.AdAnalysisState.RUNNING -> "Analyse des pubs en cours…"
         com.podcastmbab.data.db.AdAnalysisState.FAILED -> "Analyse des pubs impossible pour l'instant."
         else -> null

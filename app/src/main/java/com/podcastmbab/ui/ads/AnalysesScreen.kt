@@ -76,6 +76,27 @@ fun AnalysesScreen(container: AppContainer, onOpenEpisode: (Long) -> Unit, onOpe
         captureTitles = captures.keys.associateWith { id -> container.db.episodeDao().get(id)?.title ?: "Épisode $id" }
     }
 
+    // Raison réelle de l'attente de chaque analyse (file d'attente, réseau, Wi-Fi)
+    val analysisWorks by remember { WorkManager.getInstance(ctx).getWorkInfosByTagFlow(DownloadRepository.ANALYSIS_TAG) }
+        .collectAsStateWithLifecycle(emptyList())
+    val workByEpisode = analysisWorks.filter { !it.state.isFinished }.mapNotNull { w ->
+        w.tags.firstNotNullOfOrNull { t -> t.removePrefix("${DownloadRepository.ANALYSIS_TAG}-").takeIf { it != t }?.toLongOrNull() }?.let { it to w }
+    }.toMap()
+    val cm = ctx.getSystemService(android.net.ConnectivityManager::class.java)
+    val online = cm?.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+    val unmetered = online && cm?.isActiveNetworkMetered == false
+    fun waitLabel(w: WorkInfo?): String = when {
+        w == null -> "dans la file"
+        w.state == WorkInfo.State.RUNNING -> "dans la file (une analyse à la fois)"
+        w.constraints.requiredNetworkType == androidx.work.NetworkType.UNMETERED && !unmetered ->
+            if (online) "en attente du Wi-Fi (comparaison en données mobiles désactivée)" else "en attente de réseau"
+        w.constraints.requiredNetworkType != androidx.work.NetworkType.NOT_REQUIRED && !online -> "en attente de réseau"
+        else -> "dans la file"
+    }
+    val runningNow = running.filter { it.episode.adAnalysis == com.podcastmbab.data.db.AdAnalysisState.RUNNING }
+    val queued = running.filter { it.episode.adAnalysis != com.podcastmbab.data.db.AdAnalysisState.RUNNING }
+    val shownQueue = queued.take(MAX_QUEUE_SHOWN)
+
     val activeCaptures = captures.filter { !it.value.done && it.value.error == null }
     val activeBoots = bootstraps.filter { it.state == WorkInfo.State.RUNNING || it.state == WorkInfo.State.ENQUEUED }
 
@@ -102,18 +123,21 @@ fun AnalysesScreen(container: AppContainer, onOpenEpisode: (Long) -> Unit, onOpe
             val pid = w.tags.firstNotNullOfOrNull { t -> t.removePrefix("${DownloadRepository.BOOTSTRAP_TAG}-").takeIf { it != t }?.toLongOrNull() }
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
                 Text("Initialisation · ${pid?.let { titles[it] } ?: "podcast"}", style = MaterialTheme.typography.bodyMedium)
-                Muted(if (w.state == WorkInfo.State.RUNNING) "3 derniers épisodes : téléchargement et comparaison entre eux…" else "En attente de réseau", padding = false)
+                Muted(if (w.state == WorkInfo.State.RUNNING) "3 derniers épisodes : téléchargement et comparaison entre eux…" else waitLabel(w).replaceFirstChar { it.uppercase() }, padding = false)
             }
         }
-        items(running, key = { "ep${it.episode.id}" }) { ewp ->
+        items(runningNow + shownQueue, key = { "ep${it.episode.id}" }) { ewp ->
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
                 Text(ewp.episode.title, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Muted(
                     "${ewp.podcast.title} · " + if (ewp.episode.adAnalysis == com.podcastmbab.data.db.AdAnalysisState.RUNNING)
-                        "analyse en cours (empreinte, comparaison, bibliothèque)" else "en attente (réseau)",
+                        "analyse en cours (empreintes, comparaison, bibliothèque)" else waitLabel(workByEpisode[ewp.episode.id]),
                     padding = false,
                 )
             }
+        }
+        if (queued.size > shownQueue.size) item {
+            Muted("… et ${queued.size - shownQueue.size} autre(s) dans la file (une analyse à la fois)")
         }
 
         // ---------------------------------------------------------------- Statistiques
@@ -283,3 +307,5 @@ private fun Method(title: String, text: String) {
         Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
+
+private const val MAX_QUEUE_SHOWN = 15

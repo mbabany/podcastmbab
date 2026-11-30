@@ -158,6 +158,8 @@ class AdAnalysisWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker
     override suspend fun doWork(): Result {
         val c = (applicationContext as PodcastMbabApp).container
         val id = inputData.getLong(KEY_EPISODE, -1)
+        // Premier plan : pas de limite de 10 min (décodage du son, file d'analyses une à une).
+        runCatching { setForeground(analysisForeground(applicationContext, "Analyse des pubs…")) }
         return try {
             c.ads.analyze(id, allowCompare = inputData.getBoolean(KEY_COMPARE, true)) { c.player.state.value.episodeId }
             Result.success()
@@ -167,6 +169,8 @@ class AdAnalysisWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker
             if (runAttemptCount < 2) Result.retry() else Result.failure()
         }
     }
+
+    override suspend fun getForegroundInfo(): ForegroundInfo = analysisForeground(applicationContext, "Analyse des pubs…")
 
     companion object {
         const val KEY_EPISODE = "episodeId"
@@ -182,6 +186,7 @@ class AdBootstrapWorker(ctx: Context, params: WorkerParameters) : CoroutineWorke
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val c = (applicationContext as PodcastMbabApp).container
         val podcastId = inputData.getLong(KEY_PODCAST, -1)
+        runCatching { setForeground(analysisForeground(applicationContext, "Initialisation de la bibliothèque de pubs…")) }
         val dao = c.db.episodeDao()
         val recent = dao.getRecent(podcastId, EPISODES).reversed() // du plus ancien au plus récent
         val s = c.settings.current()
@@ -219,3 +224,20 @@ class AdBootstrapWorker(ctx: Context, params: WorkerParameters) : CoroutineWorke
         const val EPISODES = 3
     }
 }
+
+/** Notification unique (même identifiant) pour toutes les analyses de pubs en arrière-plan. */
+fun analysisForeground(ctx: Context, text: String): ForegroundInfo {
+    DownloadWorker.ensureChannel(ctx)
+    val n = NotificationCompat.Builder(ctx, DownloadWorker.CHANNEL)
+        .setSmallIcon(R.drawable.ic_notification)
+        .setContentTitle("podcastmbab")
+        .setContentText(text)
+        .setProgress(0, 0, true)
+        .setOngoing(true)
+        .setSilent(true)
+        .build()
+    return if (Build.VERSION.SDK_INT >= 29) ForegroundInfo(ANALYSIS_NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+    else ForegroundInfo(ANALYSIS_NOTIF_ID, n)
+}
+
+private const val ANALYSIS_NOTIF_ID = 3000
