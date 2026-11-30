@@ -120,8 +120,13 @@ class AdAnalyzer(
             job?.let { runningJobs[episodeId] = it }
             val cancelled = { job?.isActive == false }
             progress.set(AnalysisProgress.Step(key, ep.title, "Empreintes des trames"))
+            // Spec 09 AC21 : temps de chaque étape, affichés dans l'Historique
+            val timings = ArrayList<String>()
+            fun sec(ms: Long) = if (ms < 10_000) "%.1f s".format(ms / 1000.0) else "${(ms + 500) / 1000} s"
             try {
+                val tFrames = System.currentTimeMillis()
                 var frames = saved ?: Mp3Frames.parse(file!!)
+                timings += "trames ${sec(System.currentTimeMillis() - tFrames)}"
                 var compared = false
                 var daiZones = 0
                 var bytes = 0L
@@ -133,12 +138,18 @@ class AdAnalyzer(
                     val r = runCatching { compareWithSecondDownload(ep, file, frames, currentlyPlaying, cancelled) }
                         .onFailure { if (it is java.util.concurrent.CancellationException) throw it }
                         .onFailure { Log.w(TAG, "comparaison impossible", it); compareError = "comparaison : ${it.message}" }.getOrNull()
-                    if (r != null) { frames = r.frames; daiZones = r.zones; bytes = r.bytes; compared = true }
+                    if (r != null) {
+                        frames = r.frames; daiZones = r.zones; bytes = r.bytes; compared = true
+                        timings += "seconde version ${sec(r.downloadMs)} (${bytes / 1_000_000} Mo)"
+                        timings += "comparaison ${sec(r.compareMs)}"
+                    }
                 }
                 frames.save(framesFile(episodeId))
                 val keptFile = audioFile(episodes.get(episodeId) ?: ep)
+                val tLib = System.currentTimeMillis()
                 val newFps = discoverShared(ep, frames, keptFile)
                 val segs = applyLibrary(episodeId, frames)
+                timings += "bibliothèque ${sec(System.currentTimeMillis() - tLib)}"
                 // v0.7 : empreinte du son (passages réencodés, pubs enregistrées intégrées à l'épisode)
                 var audioNew = 0
                 var audioSegs = 0
@@ -149,13 +160,15 @@ class AdAnalyzer(
                         .onFailure { if (it is java.util.concurrent.CancellationException) throw it }
                         .onSuccess { r ->
                             audioNew = r.created; audioSegs = r.segments
-                            if (r.decodeMs > 0) audioNote = "son décodé en ${(r.decodeMs + 500) / 1000} s"
+                            if (r.decodeMs > 0) timings += "son décodé ${sec(r.decodeMs)}"
+                            timings += "bibliothèque son ${sec(r.matchMs)}"
                         }
                         .onFailure { Log.w(TAG, "empreinte du son", it); audioError = "empreinte du son : ${it.message ?: it.javaClass.simpleName}" }
                 }
                 episodes.setAdAnalysis(episodeId, AdAnalysisState.DONE)
                 val err = listOfNotNull(compareError, audioError).joinToString(" ; ").ifEmpty { null }
-                val fullNote = listOfNotNull(note, audioNote).joinToString(" · ").ifEmpty { null }
+                timings += "total ${sec(System.currentTimeMillis() - t0)}"
+                val fullNote = listOfNotNull(note, audioNote, timings.joinToString(" · ")).joinToString(" — ").ifEmpty { null }
                 log(episodeId, kind, compared, daiZones, newFps + audioNew, segs + audioSegs, bytes, System.currentTimeMillis() - t0, err, fullNote)
                 Report(compared, daiZones, newFps + audioNew, segs + audioSegs)
             } catch (c: java.util.concurrent.CancellationException) {
@@ -201,6 +214,7 @@ class AdAnalyzer(
         val s = settings.current()
         val url = AudioUrls.clean(ep.audioUrl, s.skipTrackingPrefixes, s.stripInsertedAds).url
         val other = File(context.cacheDir, "compare_${ep.id}.mp3")
+        val tDl = System.currentTimeMillis()
         try {
             Http.client.newCall(
                 Request.Builder().url(url).header("User-Agent", SECOND_UA).build()
@@ -217,6 +231,8 @@ class AdAnalyzer(
                 }
             }
             progress.set(AnalysisProgress.Step(AnalysisProgress.ep(ep.id), ep.title, "Comparaison des deux versions"))
+            val downloadMs = System.currentTimeMillis() - tDl
+            val tCmp = System.currentTimeMillis()
             val otherBytes = other.length()
             val otherFrames = Mp3Frames.parse(other)
             val minRun = (2_000_000 / frames.frameDurationUs)
@@ -253,9 +269,9 @@ class AdAnalyzer(
                 val tmp = File(file.path + ".swap")
                 other.copyTo(tmp, overwrite = true)
                 if (!tmp.renameTo(file)) tmp.delete() else { episodes.setSourceUrl(ep.id, url); printFile(ep.id).delete() }
-                return CompareResult(Mp3Frames.parse(file), segs.size, otherBytes)
+                return CompareResult(Mp3Frames.parse(file), segs.size, otherBytes, downloadMs, System.currentTimeMillis() - tCmp)
             }
-            return CompareResult(keep, segs.size, otherBytes)
+            return CompareResult(keep, segs.size, otherBytes, downloadMs, System.currentTimeMillis() - tCmp)
         } finally {
             other.delete()
         }
@@ -450,16 +466,18 @@ class AdAnalyzer(
         return p
     }
 
-    private data class AudioResult(val created: Int, val segments: Int, val decodeMs: Long)
+    private data class AudioResult(val created: Int, val segments: Int, val decodeMs: Long, val matchMs: Long)
 
     private suspend fun analyzeAudio(ep: EpisodeEntity, file: File?, frames: Mp3Frames, cancelled: () -> Boolean): AudioResult {
         val hadPrint = printFile(ep.id).exists()
         val t0 = System.currentTimeMillis()
-        val print = audioPrintOf(ep, file, cancelled) ?: return AudioResult(0, 0, 0)
+        val print = audioPrintOf(ep, file, cancelled) ?: return AudioResult(0, 0, 0, 0)
         val decodeMs = if (hadPrint) 0L else System.currentTimeMillis() - t0
         progress.set(AnalysisProgress.Step(AnalysisProgress.ep(ep.id), ep.title, "Empreinte du son : recherche dans les autres épisodes"))
+        val t1 = System.currentTimeMillis()
         val created = discoverSharedAudio(ep, print, frames, file)
-        return AudioResult(created, applyAudioLibrary(ep.id, print), decodeMs)
+        val segs = applyAudioLibrary(ep.id, print)
+        return AudioResult(created, segs, decodeMs, System.currentTimeMillis() - t1)
     }
 
     private suspend fun audioLibrary(includeJingles: Boolean): Map<Long, IntArray> =
@@ -567,7 +585,7 @@ class AdAnalyzer(
         out
     }.getOrNull()
 
-    private data class CompareResult(val frames: Mp3Frames, val zones: Int, val bytes: Long)
+    private data class CompareResult(val frames: Mp3Frames, val zones: Int, val bytes: Long, val downloadMs: Long = 0, val compareMs: Long = 0)
 
     private data class Quad(val keep: Mp3Frames, val keepFile: File, val drop: Mp3Frames, val dropFile: File)
 

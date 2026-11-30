@@ -6,56 +6,76 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import java.io.File
 import java.nio.ByteOrder
-import java.util.concurrent.ArrayBlockingQueue
-import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Décode un fichier audio (MediaCodec, au fil de l'eau) et calcule son empreinte du son.
  *
- * v0.7.3 (≈ 5 min par épisode sur téléphone en v0.7) : la boucle attendait jusqu'à 10 ms à chaque trame MP3
- * (~250 000 trames pour 1 h 40). Désormais toutes les entrées disponibles sont fournies et toutes les sorties
- * prêtes sont vidées sans attendre ; on ne patiente (1 ms) que si rien n'a avancé. L'empreinte est calculée sur
- * un second fil pendant le décodage.
+ * - v0.7.3 : entrées / sorties MediaCodec sans attente inutile.
+ * - v0.7.6 (≈ 5 min par épisode sur téléphone, même au premier plan) : le fichier est découpé en tranches de temps
+ *   décodées **en parallèle** (un extracteur, un décodeur et un calcul d'empreinte par tranche, sur des cœurs
+ *   différents), puis les empreintes sont recollées à leur place exacte dans le temps ([Slices.join]).
  */
 object AudioDecoder {
     private const val IDLE_WAIT_US = 1_000L
 
-    private class Chunk(val data: ShortArray, val count: Int, val channels: Int, val rate: Int)
-    private val END = Chunk(ShortArray(0), 0, 0, 0)
-
     fun print(file: File, isCancelled: () -> Boolean = { false }, onProgress: (permille: Int) -> Unit = {}): AudioPrint {
-        val ex = MediaExtractor()
-        // Calcul de l'empreinte en parallèle du décodage
-        val queue = ArrayBlockingQueue<Chunk>(64)
-        val printer = AudioPrinter()
-        var consumerError: Throwable? = null
-        val consumer = Thread({
-            try {
-                while (true) {
-                    val c = queue.take()
-                    if (c === END) break
-                    printer.push(c.data, c.count, c.channels, c.rate)
+        val durationUs = probeDurationUs(file)
+        val n = Slices.count(durationUs, Runtime.getRuntime().availableProcessors())
+        val bounds = LongArray(n + 1) { if (it == n) Long.MAX_VALUE else durationUs * it / n }
+        val results = arrayOfNulls<IntArray>(n)
+        val permille = IntArray(n)
+        val error = AtomicReference<Throwable?>(null)
+        val stop = { isCancelled() || error.get() != null }
+        val threads = (0 until n).map { k ->
+            Thread({
+                try {
+                    results[k] = decodeSlice(file, bounds[k], bounds[k + 1], durationUs, stop) { pm ->
+                        permille[k] = pm
+                        onProgress(permille.sum() / n)
+                    }
+                } catch (t: Throwable) {
+                    error.compareAndSet(null, t)
                 }
-            } catch (_: InterruptedException) {
-            } catch (t: Throwable) {
-                consumerError = t
-            }
-        }, "audioprint").apply { priority = Thread.NORM_PRIORITY - 1; start() }
-        fun send(c: Chunk) {
-            while (!queue.offer(c, 50, TimeUnit.MILLISECONDS)) {
-                consumerError?.let { throw it }
-                if (isCancelled()) throw java.util.concurrent.CancellationException("Annulé")
-            }
+            }, "audioprint-$k").apply { start() }
         }
+        threads.forEach { it.join() }
+        error.get()?.let { throw it }
+        if (isCancelled()) throw java.util.concurrent.CancellationException("Annulé")
+        return AudioPrint(Slices.join(results.map { it!! }, LongArray(n) { bounds[it] }))
+    }
+
+    private fun probeDurationUs(file: File): Long {
+        val ex = MediaExtractor()
         try {
             ex.setDataSource(file.path)
-            val track = (0 until ex.trackCount).firstOrNull {
-                ex.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
-            } ?: error("Pas de piste audio")
+            val t = audioTrack(ex)
+            val f = ex.getTrackFormat(t)
+            return if (f.containsKey(MediaFormat.KEY_DURATION)) f.getLong(MediaFormat.KEY_DURATION) else 0L
+        } finally {
+            ex.release()
+        }
+    }
+
+    private fun audioTrack(ex: MediaExtractor) = (0 until ex.trackCount).firstOrNull {
+        ex.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
+    } ?: error("Pas de piste audio")
+
+    /** Décode [startUs, endUs) et renvoie l'empreinte de cette tranche. */
+    private fun decodeSlice(
+        file: File, startUs: Long, endUs: Long, durationUs: Long, stop: () -> Boolean, onProgress: (Int) -> Unit,
+    ): IntArray {
+        val ex = MediaExtractor()
+        try {
+            ex.setDataSource(file.path)
+            val track = audioTrack(ex)
             ex.selectTrack(track)
             val fmt = ex.getTrackFormat(track)
-            val durationUs = if (fmt.containsKey(MediaFormat.KEY_DURATION)) fmt.getLong(MediaFormat.KEY_DURATION) else 0L
-            var lastPermille = -1
+            if (startUs > 0) ex.seekTo(startUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+            val sliceEnd = if (endUs == Long.MAX_VALUE) durationUs else endUs
+            val span = (sliceEnd - startUs).coerceAtLeast(1)
+            var lastPm = -1
+            val printer = AudioPrinter()
             val codec = MediaCodec.createDecoderByType(fmt.getString(MediaFormat.KEY_MIME)!!)
             try {
                 codec.configure(fmt, null, null, 0)
@@ -67,29 +87,26 @@ object AudioDecoder {
                 var inputDone = false
                 var outputDone = false
                 var loops = 0
+                var shorts = ShortArray(0)
                 while (!outputDone) {
-                    if (++loops % 64 == 0 && isCancelled()) throw java.util.concurrent.CancellationException("Annulé")
+                    if (++loops % 64 == 0 && stop()) throw java.util.concurrent.CancellationException("Annulé")
                     var progressed = false
-                    // Toutes les entrées disponibles, sans attendre
                     while (!inputDone) {
                         val i = codec.dequeueInputBuffer(0)
                         if (i < 0) break
-                        val n = ex.readSampleData(codec.getInputBuffer(i)!!, 0)
+                        val t = ex.sampleTime
+                        val n = if (t >= endUs || t < 0) -1 else ex.readSampleData(codec.getInputBuffer(i)!!, 0)
                         if (n < 0) {
                             codec.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                             inputDone = true
                         } else {
-                            val t = ex.sampleTime
                             codec.queueInputBuffer(i, 0, n, t, 0)
                             ex.advance()
-                            if (durationUs > 0) {
-                                val pm = (t * 1000 / durationUs).toInt().coerceIn(0, 1000)
-                                if (pm != lastPermille) { lastPermille = pm; onProgress(pm) }
-                            }
+                            val pm = ((t - startUs) * 1000 / span).toInt().coerceIn(0, 1000)
+                            if (pm != lastPm && pm % 5 == 0) { lastPm = pm; onProgress(pm) }
                         }
                         progressed = true
                     }
-                    // Toutes les sorties prêtes ; on n'attend (brièvement) que si rien n'a avancé
                     var wait = if (progressed) 0L else IDLE_WAIT_US
                     while (true) {
                         val o = codec.dequeueOutputBuffer(info, wait)
@@ -104,17 +121,21 @@ object AudioDecoder {
                             continue
                         }
                         if (o < 0) continue
-                        if (info.size > 0) {
+                        // Trames avant le début de la tranche (recherche au point de synchro précédent) : ignorées
+                        if (info.size > 0 && info.presentationTimeUs >= startUs - 13_000 && info.presentationTimeUs < endUs) {
                             val bb = codec.getOutputBuffer(o)!!.order(ByteOrder.nativeOrder())
                             bb.position(info.offset); bb.limit(info.offset + info.size)
-                            val data = if (isFloat) {
-                                val fb = bb.asFloatBuffer()
-                                ShortArray(fb.remaining()) { (fb.get().coerceIn(-1f, 1f) * 32767f).toInt().toShort() }
+                            if (isFloat) {
+                                val fb = bb.asFloatBuffer(); val n = fb.remaining()
+                                if (shorts.size < n) shorts = ShortArray(n)
+                                for (q in 0 until n) shorts[q] = (fb.get().coerceIn(-1f, 1f) * 32767f).toInt().toShort()
+                                printer.push(shorts, n, channels, rate)
                             } else {
-                                val sb = bb.asShortBuffer()
-                                ShortArray(sb.remaining()).also { sb.get(it) }
+                                val sb = bb.asShortBuffer(); val n = sb.remaining()
+                                if (shorts.size < n) shorts = ShortArray(n)
+                                sb.get(shorts, 0, n)
+                                printer.push(shorts, n, channels, rate)
                             }
-                            send(Chunk(data, data.size, channels, rate))
                         }
                         codec.releaseOutputBuffer(o, false)
                         if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) { outputDone = true; break }
@@ -124,13 +145,45 @@ object AudioDecoder {
                 runCatching { codec.stop() }
                 codec.release()
             }
-            send(END)
-            consumer.join()
-            consumerError?.let { throw it }
-            return printer.finish()
+            onProgress(1000)
+            return printer.finish().hashes
         } finally {
-            if (consumer.isAlive) { consumer.interrupt(); consumer.join(1_000) }
             ex.release()
         }
     }
+}
+
+/** Découpage en tranches et recollage des empreintes (pur, testé sur JVM). */
+object Slices {
+    /** Une tranche par paire de cœurs (2 à 4) ; d'un seul tenant sous 2 min. */
+    fun count(durationUs: Long, cores: Int): Int =
+        if (durationUs < 120_000_000L) 1 else (cores / 2).coerceIn(2, 4)
+
+    /**
+     * Recolle les empreintes de tranches commençant à [startsUs] : chaque tranche est placée à l'indice qui correspond
+     * à son début (bourrage neutre s'il manque quelques pas, recouvrement retiré sinon), pour que les temps restent justes.
+     */
+    fun join(parts: List<IntArray>, startsUs: LongArray): IntArray {
+        val out = ArrayList<IntArray>()
+        var size = 0
+        for ((k, p) in parts.withIndex()) {
+            val expected = (startsUs[k] * AudioPrint.SAMPLE_RATE / (AudioPrint.HOP * 1_000_000L)).toInt()
+            var part = p
+            if (size < expected) {
+                val pad = expected - size
+                out += IntArray(pad) { if (it % 2 == 0) FILL else FILL.inv() }
+                size += pad
+            } else if (size > expected) {
+                part = p.copyOfRange(minOf(p.size, size - expected), p.size)
+            }
+            out += part
+            size += part.size
+        }
+        val r = IntArray(size)
+        var o = 0
+        for (a in out) { a.copyInto(r, o); o += a.size }
+        return r
+    }
+
+    private const val FILL = 0x5A5A5A5A
 }

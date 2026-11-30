@@ -62,7 +62,7 @@ class AudioPrint(val hashes: IntArray) {
  * Calcule l'empreinte au fil de l'eau (aucun fichier PCM complet en mémoire) : on lui pousse des échantillons
  * 16 bits entrelacés, à n'importe quelle fréquence et nombre de canaux.
  */
-class AudioPrinter {
+class AudioPrinter(private val reference: Boolean = false) {
     private val out = IntArrayBuilder()
     // Rééchantillonnage par moyenne (filtre passe-bas grossier, suffisant sous 2 kHz)
     private var ratio = 0.0
@@ -74,8 +74,10 @@ class AudioPrinter {
     private var filled = 0
     private var sinceHop = 0
     private var prevBands: DoubleArray? = null
+    private var spareBands = DoubleArray(BANDS)
     private val re = DoubleArray(AudioPrint.WIN)
     private val im = DoubleArray(AudioPrint.WIN)
+    private val power = DoubleArray(AudioPrint.WIN / 2 + 1)
     private var lastRate = 0
 
     fun push(samples: ShortArray, count: Int, channels: Int, sampleRate: Int) {
@@ -120,12 +122,15 @@ class AudioPrinter {
     private val pending = FloatArray(AudioPrint.HOP)
 
     private fun frame() {
-        for (k in 0 until AudioPrint.WIN) { re[k] = buf[k] * HANN[k]; im[k] = 0.0 }
-        fft(re, im)
-        val bands = DoubleArray(BANDS)
+        if (reference) {
+            for (k in 0 until AudioPrint.WIN) { re[k] = buf[k] * HANN[k]; im[k] = 0.0 }
+            fft(re, im, REV, COS, SIN)
+            for (k in K_LO until K_HI) power[k] = re[k] * re[k] + im[k] * im[k]
+        } else realPower()
+        val bands = spareBands
         for (b in 0 until BANDS) {
             var e = 0.0
-            for (k in BAND_LO[b] until BAND_HI[b]) e += re[k] * re[k] + im[k] * im[k]
+            for (k in BAND_LO[b] until BAND_HI[b]) e += power[k]
             bands[b] = e
         }
         prevBands?.let { p ->
@@ -136,7 +141,33 @@ class AudioPrinter {
             }
             out.add(w)
         }
+        spareBands = prevBands ?: DoubleArray(BANDS)
         prevBands = bands
+    }
+
+    /**
+     * v0.7.6 : spectre d'un signal réel de N points via une FFT complexe de N/2 points (deux fois moins de calcul),
+     * seulement sur les fréquences utiles (300 à 2000 Hz).
+     */
+    private fun realPower() {
+        val h = AudioPrint.WIN / 2
+        for (m in 0 until h) {
+            re[m] = buf[2 * m] * HANN[2 * m]
+            im[m] = buf[2 * m + 1] * HANN[2 * m + 1]
+        }
+        fft(re, im, REV_H, COS_H, SIN_H)
+        for (k in K_LO until K_HI) {
+            val a = k % h; val b = (h - k) % h
+            val zr = re[a]; val zi = im[a]
+            val cr = re[b]; val ci = -im[b]          // conj(Z[N/2 - k])
+            val er = (zr + cr) / 2; val ei = (zi + ci) / 2
+            val dr = zr - cr; val di = zi - ci
+            val or = di / 2; val oi = -dr / 2         // (Zk - Zc) / 2i
+            val wr = COS[k]; val wi = SIN[k]          // e^(-2iπk/N)
+            val xr = er + or * wr - oi * wi
+            val xi = ei + or * wi + oi * wr
+            power[k] = xr * xr + xi * xi
+        }
     }
 
     fun finish(): AudioPrint = AudioPrint(out.toArray())
@@ -148,16 +179,22 @@ class AudioPrinter {
         private fun bin(f: Double) = ceil(f * AudioPrint.WIN / AudioPrint.SAMPLE_RATE).toInt()
         private val BAND_LO = IntArray(BANDS) { bin(EDGES[it]) }
         private val BAND_HI = IntArray(BANDS) { maxOf(bin(EDGES[it + 1]), bin(EDGES[it]) + 1) }
-        private val REV = IntArray(AudioPrint.WIN).also { r ->
-            val bits = Integer.numberOfTrailingZeros(AudioPrint.WIN)
+        private val K_LO = BAND_LO.min()
+        private val K_HI = BAND_HI.max()
+        private fun rev(n: Int) = IntArray(n).also { r ->
+            val bits = Integer.numberOfTrailingZeros(n)
             for (i in r.indices) r[i] = Integer.reverse(i) ushr (32 - bits)
         }
+        private val REV = rev(AudioPrint.WIN)
         private val COS = DoubleArray(AudioPrint.WIN / 2) { cos(-2 * PI * it / AudioPrint.WIN) }
         private val SIN = DoubleArray(AudioPrint.WIN / 2) { sin(-2 * PI * it / AudioPrint.WIN) }
+        private val REV_H = rev(AudioPrint.WIN / 2)
+        private val COS_H = DoubleArray(AudioPrint.WIN / 4) { cos(-2 * PI * it / (AudioPrint.WIN / 2)) }
+        private val SIN_H = DoubleArray(AudioPrint.WIN / 4) { sin(-2 * PI * it / (AudioPrint.WIN / 2)) }
 
-        /** FFT complexe radix-2 en place. */
-        private fun fft(re: DoubleArray, im: DoubleArray) {
-            val n = re.size
+        /** FFT complexe radix-2 en place sur les [rev].size premiers points. */
+        private fun fft(re: DoubleArray, im: DoubleArray, REV: IntArray, COS: DoubleArray, SIN: DoubleArray) {
+            val n = REV.size
             for (i in 0 until n) {
                 val j = REV[i]
                 if (j > i) { var t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t }
