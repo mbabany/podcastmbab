@@ -167,8 +167,8 @@ class AdAnalyzer(
                 if (known != null) {
                     ads.bumpFingerprint(known.patternId)
                 } else {
-                    // Spec 09 : un bloc commun de moins de 30 s est probablement le générique (jamais sauté par défaut).
-                    val status = if (frames.timeMs(b.length) < JINGLE_MAX_MS) FingerprintStatus.JINGLE else FingerprintStatus.UNKNOWN
+                    // Spec 09 : bloc commun ≥ 30 s = pub par défaut (sautée, « Garder » possible) ; < 30 s = générique.
+                    val status = if (frames.timeMs(b.length) < JINGLE_MAX_MS) FingerprintStatus.JINGLE else FingerprintStatus.AD
                     learn(ep.podcastId, frames, file, b.aStart, b.length, status, "shared")
                     created++
                 }
@@ -249,6 +249,12 @@ class AdAnalyzer(
         ads.deleteAllFingerprints()
         ads.deleteAllFingerprintSegments()
         clipsDir.listFiles()?.forEach { it.delete() }
+    }
+
+    /** v0.5.1 : les blocs communs encore « à confirmer » (≥ 30 s) deviennent des pubs par défaut. */
+    suspend fun promoteSharedUnknownToAds() = withContext(Dispatchers.IO) {
+        val ids = ads.getFingerprints().filter { it.status == FingerprintStatus.UNKNOWN && it.origin == "shared" }.map { it.id }
+        for (id in ids) confirm(id, isAd = true)
     }
 
     /** Ré-applique la bibliothèque à tous les épisodes analysés (après une confirmation « pub » / « générique »). */

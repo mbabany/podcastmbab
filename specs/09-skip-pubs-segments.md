@@ -30,7 +30,7 @@ Toutes les insertions observées conservent les trames MP3 de l'émission **à l
 ## Étape 3 — Bibliothèque d'empreintes (v0.5)
 - Les blocs de 3 s ou plus **identiques entre deux épisodes différents** du même podcast, ou entre podcasts, sont des candidats : pubs répétées ou génériques.
 - Chaque bloc est stocké sous la forme de la suite des empreintes de ses trames (`ad_fingerprint` : podcastId?, empreintes, durée, statut), quelques Ko.
-- Statut : `ad` (confirmé ou appris), `jingle` (à garder, jamais sauté), `unknown` (à confirmer). **Un bloc commun de moins de 30 s est classé `jingle` d'office** (générique probable) ; l'utilisateur peut le repasser en pub. Réponse « C'est une pub » / « Garder » depuis le lecteur, la page d'épisode ou la bibliothèque ; elle s'applique à tous les épisodes.
+- Statut : `ad` (confirmé ou appris), `jingle` (à garder, jamais sauté), `unknown` (à confirmer). **Par défaut, un bloc commun de 30 s ou plus est une pub (`ad`, sautée automatiquement) et un bloc de moins de 30 s un générique (`jingle`, gardé)** ; l'utilisateur peut inverser (« Garder » / « C'est une pub »). `unknown` reste réservé aux détections futures (transcription, spec 10). Réponse « C'est une pub » / « Garder » depuis le lecteur, la page d'épisode ou la bibliothèque ; elle s'applique à tous les épisodes.
 - **Corbeille d'analyse** : supprimer un téléchargement le déplace dans `filesDir/analysis/` (caché), au plus 2 par podcast (les plus anciens sont effacés). Les empreintes de trames (`filesDir/frames/`, ~300 Ko/h) sont gardées pour tous les épisodes analysés. « Vider la corbeille » (Bibliothèque de pubs) supprime définitivement les fichiers audio ; « Réinitialiser » oublie la bibliothèque.
 - **Initialisation à l'abonnement** : l'app demande « Analyser les pubs de ce podcast ? ». Si oui : téléchargement des 3 derniers épisodes en corbeille d'analyse, empreintes, blocs communs. Les épisodes déjà téléchargés avant la v0.5 sont analysés au démarrage.
 - Ensuite, un seul téléchargement suffit : chaque épisode téléchargé est comparé à la bibliothèque, et les correspondances `ad` deviennent des segments `fingerprint`.
@@ -70,7 +70,7 @@ Toutes les insertions observées conservent les trames MP3 de l'émission **à l
 - **AC6** Un bloc identique entre deux épisodes Art19 est enregistré dans la bibliothèque puis reconnu dans un troisième épisode, sur un seul téléchargement.
 - **AC7** Un segment manuel [60 s, 120 s) est sauté ; « Annuler » revient à 60 s et le segment n'est plus sauté dans la session.
 - **AC8** Un chapitre « Sponsor » est sauté si `skipAdChapters`, ignoré sinon. Un seek manuel dans un segment ne déclenche pas de saut.
-- **AC9** Un bloc commun de moins de 30 s est classé générique et n'est pas sauté.
+- **AC9** Un bloc commun de moins de 30 s est classé générique et n'est pas sauté ; un bloc de 30 s ou plus est sauté automatiquement et peut être gardé.
 - **AC10** Supprimer un téléchargement le place en corbeille d'analyse (2 au plus par podcast) ; « Vider » le supprime définitivement.
 - **AC11** À l'abonnement, l'analyse est proposée une fois ; si elle est acceptée, les blocs communs aux 3 derniers épisodes sont dans la bibliothèque.
 - **AC12** Les segments `dai` / `fingerprint` ne s'appliquent pas en streaming ; les chapitres et les pubs manuelles si.

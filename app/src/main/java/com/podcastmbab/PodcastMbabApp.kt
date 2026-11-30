@@ -16,6 +16,7 @@ class PodcastMbabApp : Application() {
         container = AppContainer(this)
         MainScope().launch {
             // Spec 09 : épisodes téléchargés avant la v0.5, jamais analysés.
+            runCatching { container.ads.promoteSharedUnknownToAds() }
             runCatching {
                 container.db.episodeDao().getDownloadedNotAnalyzed().forEach { container.downloads.enqueueAnalysis(it.id) }
             }
