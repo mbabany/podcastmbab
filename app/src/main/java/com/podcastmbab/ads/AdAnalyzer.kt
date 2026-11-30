@@ -143,15 +143,20 @@ class AdAnalyzer(
                 var audioNew = 0
                 var audioSegs = 0
                 var audioError: String? = null
+                var audioNote: String? = null
                 if (s.audioFingerprint) {
                     runCatching { analyzeAudio(episodes.get(episodeId) ?: ep, keptFile, frames, cancelled) }
                         .onFailure { if (it is java.util.concurrent.CancellationException) throw it }
-                        .onSuccess { audioNew = it.first; audioSegs = it.second }
+                        .onSuccess { r ->
+                            audioNew = r.created; audioSegs = r.segments
+                            if (r.decodeMs > 0) audioNote = "son décodé en ${(r.decodeMs + 500) / 1000} s"
+                        }
                         .onFailure { Log.w(TAG, "empreinte du son", it); audioError = "empreinte du son : ${it.message ?: it.javaClass.simpleName}" }
                 }
                 episodes.setAdAnalysis(episodeId, AdAnalysisState.DONE)
                 val err = listOfNotNull(compareError, audioError).joinToString(" ; ").ifEmpty { null }
-                log(episodeId, kind, compared, daiZones, newFps + audioNew, segs + audioSegs, bytes, System.currentTimeMillis() - t0, err, note)
+                val fullNote = listOfNotNull(note, audioNote).joinToString(" · ").ifEmpty { null }
+                log(episodeId, kind, compared, daiZones, newFps + audioNew, segs + audioSegs, bytes, System.currentTimeMillis() - t0, err, fullNote)
                 Report(compared, daiZones, newFps + audioNew, segs + audioSegs)
             } catch (c: java.util.concurrent.CancellationException) {
                 // Annulée par l'utilisateur (ou le système) : pas un échec, pas de relance automatique.
@@ -445,12 +450,16 @@ class AdAnalyzer(
         return p
     }
 
-    /** Renvoie (nouvelles empreintes, segments appliqués). */
-    private suspend fun analyzeAudio(ep: EpisodeEntity, file: File?, frames: Mp3Frames, cancelled: () -> Boolean): Pair<Int, Int> {
-        val print = audioPrintOf(ep, file, cancelled) ?: return 0 to 0
+    private data class AudioResult(val created: Int, val segments: Int, val decodeMs: Long)
+
+    private suspend fun analyzeAudio(ep: EpisodeEntity, file: File?, frames: Mp3Frames, cancelled: () -> Boolean): AudioResult {
+        val hadPrint = printFile(ep.id).exists()
+        val t0 = System.currentTimeMillis()
+        val print = audioPrintOf(ep, file, cancelled) ?: return AudioResult(0, 0, 0)
+        val decodeMs = if (hadPrint) 0L else System.currentTimeMillis() - t0
         progress.set(AnalysisProgress.Step(AnalysisProgress.ep(ep.id), ep.title, "Empreinte du son : recherche dans les autres épisodes"))
         val created = discoverSharedAudio(ep, print, frames, file)
-        return created to applyAudioLibrary(ep.id, print)
+        return AudioResult(created, applyAudioLibrary(ep.id, print), decodeMs)
     }
 
     private suspend fun audioLibrary(includeJingles: Boolean): Map<Long, IntArray> =

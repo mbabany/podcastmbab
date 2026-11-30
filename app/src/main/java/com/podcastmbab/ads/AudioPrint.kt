@@ -66,7 +66,7 @@ class AudioPrinter {
     private val out = IntArrayBuilder()
     // Rééchantillonnage par moyenne (filtre passe-bas grossier, suffisant sous 2 kHz)
     private var ratio = 0.0
-    private var acc = 0.0
+    private var accI = 0L
     private var accN = 0
     private var phase = 0.0
     // Fenêtre glissante
@@ -80,19 +80,20 @@ class AudioPrinter {
 
     fun push(samples: ShortArray, count: Int, channels: Int, sampleRate: Int) {
         if (sampleRate != lastRate) { lastRate = sampleRate; ratio = sampleRate.toDouble() / AudioPrint.SAMPLE_RATE }
+        val ch = channels
         var i = 0
-        while (i + channels <= count) {
-            var m = 0
-            for (c in 0 until channels) m += samples[i + c]
-            acc += m.toDouble() / channels
+        while (i + ch <= count) {
+            var m = samples[i].toInt()
+            if (ch == 2) m += samples[i + 1] else for (c in 1 until ch) m += samples[i + c]
+            accI += m
             accN++
             phase += 1.0
             if (phase >= ratio) {
                 phase -= ratio
-                pushResampled((acc / accN).toFloat())
-                acc = 0.0; accN = 0
+                pushResampled(accI.toFloat() / (accN * ch))
+                accI = 0L; accN = 0
             }
-            i += channels
+            i += ch
         }
     }
 

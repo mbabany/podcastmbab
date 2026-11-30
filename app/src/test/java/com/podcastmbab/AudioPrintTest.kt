@@ -105,4 +105,26 @@ class AudioPrintTest {
         }
     }
 
+
+    /** Mesure du temps de calcul (hors décodage) sur un vrai épisode complet, si AUDIOPRINT_BENCH = chemin d'un mp3. */
+    @Test fun benchmarkFullEpisode() {
+        val path = System.getenv("AUDIOPRINT_BENCH")
+        assumeTrue(path != null)
+        val proc = ProcessBuilder("ffmpeg", "-v", "error", "-i", path, "-f", "s16le", "-ac", "2", "-ar", "44100", "-").start()
+        val p = AudioPrinter()
+        var pushNs = 0L
+        var samples = 0L
+        proc.inputStream.buffered(1 shl 17).use { inp ->
+            val bytes = ByteArray(1 shl 17)
+            while (true) {
+                val n = inp.readNBytes(bytes, 0, bytes.size); if (n <= 0) break
+                val sb = ByteBuffer.wrap(bytes, 0, n - n % 4).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+                val s = ShortArray(sb.remaining()); sb.get(s)
+                val t = System.nanoTime(); p.push(s, s.size, 2, 44100); pushNs += System.nanoTime() - t
+                samples += s.size / 2
+            }
+        }
+        val t = System.nanoTime(); val print = p.finish(); pushNs += System.nanoTime() - t
+        println("BENCH durée audio ${samples / 44100 / 60} min, empreintes ${print.size}, calcul ${pushNs / 1_000_000} ms")
+    }
 }
