@@ -142,6 +142,10 @@ interface EpisodeDao {
     @Query("SELECT * FROM episode WHERE sourceUrl IS NULL AND (localPath IS NOT NULL OR analysisPath IS NOT NULL)")
     suspend fun getFilesWithUnknownSource(): List<EpisodeEntity>
 
+    /** Épisodes dont un fichier audio est présent (téléchargé, corbeille d'analyse, streaming complet). */
+    @Query("SELECT * FROM episode WHERE localPath IS NOT NULL OR analysisPath IS NOT NULL OR (streamPath IS NOT NULL AND streamComplete = 1)")
+    suspend fun getWithAudioFiles(): List<EpisodeEntity>
+
     @Query("SELECT * FROM episode WHERE localPath IS NOT NULL AND adAnalysis = 'NONE'")
     suspend fun getDownloadedNotAnalyzed(): List<EpisodeEntity>
 
@@ -265,7 +269,7 @@ interface AdDao {
     @Query("DELETE FROM ad_fingerprint")
     suspend fun deleteAllFingerprints()
 
-    @Query("DELETE FROM ad_segment WHERE source = 'FINGERPRINT'")
+    @Query("DELETE FROM ad_segment WHERE source IN ('FINGERPRINT', 'AUDIO')")
     suspend fun deleteAllFingerprintSegments()
 
     // ---- Journal et statistiques (onglet Analyses)

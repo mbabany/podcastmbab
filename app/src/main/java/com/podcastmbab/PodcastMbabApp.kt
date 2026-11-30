@@ -19,6 +19,7 @@ class PodcastMbabApp : Application() {
             runCatching { container.ads.promoteSharedUnknownToAds() }
             runCatching { container.ads.fixFalsePositivesV061() }
             runCatching { container.ads.recheckUnknownSourcesV062 { container.downloads.enqueueAnalysis(it) } }
+            runCatching { container.ads.printExistingV07 { container.downloads.enqueueAnalysis(it, compare = false) } }
             runCatching {
                 container.db.episodeDao().getDownloadedNotAnalyzed().forEach { container.downloads.enqueueAnalysis(it.id) }
             }

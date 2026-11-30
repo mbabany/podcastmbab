@@ -276,7 +276,7 @@ class PlaybackService : MediaSessionService() {
             val auto = when (s.source) {
                 AdSource.CHAPTER -> if (settings.skipAdChapters) true else return@mapNotNull null
                 AdSource.MANUAL -> true
-                AdSource.DAI, AdSource.FINGERPRINT -> {
+                AdSource.DAI, AdSource.FINGERPRINT, AdSource.AUDIO -> {
                     if (!local) return@mapNotNull null
                     s.confidence >= 0.8f
                 }

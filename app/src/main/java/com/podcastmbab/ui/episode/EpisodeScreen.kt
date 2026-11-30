@@ -174,7 +174,7 @@ private fun AdsSection(container: AppContainer, e: com.podcastmbab.data.db.Episo
     status?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
     if (segments.isNotEmpty()) Text(
         "${active.count { it.second.auto }} sautée(s), ${Format.minutes(skipped)}" +
-            (if (!isLocal && segments.any { it.source == com.podcastmbab.data.db.AdSource.DAI || it.source == com.podcastmbab.data.db.AdSource.FINGERPRINT })
+            (if (!isLocal && segments.any { it.source == com.podcastmbab.data.db.AdSource.DAI || it.source == com.podcastmbab.data.db.AdSource.FINGERPRINT || it.source == com.podcastmbab.data.db.AdSource.AUDIO })
                 " · certaines ne s'appliquent qu'en téléchargé ou en streaming analysé" else ""),
         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -183,6 +183,7 @@ private fun AdsSection(container: AppContainer, e: com.podcastmbab.data.db.Episo
         val label = when (s.source) {
             com.podcastmbab.data.db.AdSource.DAI -> "insérée"
             com.podcastmbab.data.db.AdSource.FINGERPRINT -> if (s.confidence >= 0.8f) "connue" else "probable"
+            com.podcastmbab.data.db.AdSource.AUDIO -> if (s.confidence >= 0.8f) "connue (son)" else "probable (son)"
             com.podcastmbab.data.db.AdSource.CHAPTER -> "chapitre"
             com.podcastmbab.data.db.AdSource.MANUAL -> "marquée"
             else -> "détectée"

@@ -114,7 +114,8 @@ data class ChapterEntity(
 enum class AdAnalysisState { NONE, PENDING, RUNNING, DONE, FAILED }
 
 /** Origine d'un segment de pub (spec 09). */
-enum class AdSource { CHAPTER, MANUAL, DAI, FINGERPRINT, TRANSCRIPT, MODEL }
+/** AUDIO : reconnu par l'empreinte du son (passage réencodé), v0.7. */
+enum class AdSource { CHAPTER, MANUAL, DAI, FINGERPRINT, TRANSCRIPT, MODEL, AUDIO }
 
 @Entity(
     tableName = "ad_segment",
@@ -158,7 +159,15 @@ data class AdFingerprintEntity(
     val clipPath: String? = null,
     /** Comment le bloc a été trouvé : « dai » (comparaison) ou « shared » (commun à plusieurs épisodes). */
     val origin: String = "shared",
+    /** « frames » : trames MP3 identiques à l'octet ; « audio » : empreinte du son (mots de 32 bits stockés sur 8 octets). */
+    @androidx.room.ColumnInfo(defaultValue = "'frames'")
+    val method: String = METHOD_FRAMES,
 ) {
+    val isAudio get() = method == METHOD_AUDIO
+    companion object {
+        const val METHOD_FRAMES = "frames"
+        const val METHOD_AUDIO = "audio"
+    }
     val frameCount get() = frames.size / 8
     val durationMs get() = frameCount.toLong() * frameDurationUs / 1000
 

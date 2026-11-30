@@ -318,7 +318,7 @@ fun adZoneFor(s: com.podcastmbab.data.db.AdSegmentEntity, settings: Settings, is
     val auto = when (s.source) {
         com.podcastmbab.data.db.AdSource.CHAPTER -> if (settings.skipAdChapters) true else return null
         com.podcastmbab.data.db.AdSource.MANUAL -> true
-        com.podcastmbab.data.db.AdSource.DAI, com.podcastmbab.data.db.AdSource.FINGERPRINT -> if (!isLocal) return null else s.confidence >= 0.8f
+        com.podcastmbab.data.db.AdSource.DAI, com.podcastmbab.data.db.AdSource.FINGERPRINT, com.podcastmbab.data.db.AdSource.AUDIO -> if (!isLocal) return null else s.confidence >= 0.8f
         else -> false
     }
     return AdZoneUi(s.startMs, s.endMs, auto)

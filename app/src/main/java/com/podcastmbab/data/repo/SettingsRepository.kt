@@ -47,6 +47,8 @@ data class Settings(
     val analyzeWhileStreaming: Boolean = true,
     /** Bloc identique entre épisodes : au-dessus = pub, en dessous = générique (spec 09). */
     val sharedAdMinSec: Int = 20,
+    /** v0.7 : empreinte du son (reconnaît une pub réencodée d'un épisode à l'autre ; décodage sur le téléphone). */
+    val audioFingerprint: Boolean = true,
 ) {
     /** URL audio réellement utilisée pour lire / télécharger (l'URL du flux reste intacte en base). */
     fun audioUrl(feedUrl: String): String =
@@ -94,6 +96,7 @@ class SettingsRepository(private val context: Context) {
         val adSound = booleanPreferencesKey("adSkipSound")
         val streamAnalysis = booleanPreferencesKey("analyzeWhileStreaming")
         val sharedAdMin = intPreferencesKey("sharedAdMinSec")
+        val audioPrint = booleanPreferencesKey("audioFingerprint")
     }
 
     val settings: Flow<Settings> = context.dataStore.data.map { it.toSettings() }
@@ -125,6 +128,7 @@ class SettingsRepository(private val context: Context) {
             adSkipSound = this[K.adSound] ?: d.adSkipSound,
             analyzeWhileStreaming = this[K.streamAnalysis] ?: d.analyzeWhileStreaming,
             sharedAdMinSec = this[K.sharedAdMin] ?: d.sharedAdMinSec,
+            audioFingerprint = this[K.audioPrint] ?: d.audioFingerprint,
         )
     }
 
@@ -153,6 +157,7 @@ class SettingsRepository(private val context: Context) {
             prefs[K.adSound] = s.adSkipSound
             prefs[K.streamAnalysis] = s.analyzeWhileStreaming
             prefs[K.sharedAdMin] = s.sharedAdMinSec.coerceIn(5, 90)
+            prefs[K.audioPrint] = s.audioFingerprint
         }
     }
 }

@@ -123,4 +123,15 @@ class MigrationTest {
         }
         db.execSQL("INSERT INTO ad_analysis_log (episodeId, at, kind, host, cleanVersion, compared, daiZones, newFingerprints, libraryMatches, adMs, compareBytes, tookMs, note) VALUES (10, 1, 'download', 'simplecast', 1, 1, 3, 0, 0, 90000, 1, 1, 'x')")
     }
+
+    @Test fun migrate7To8AddsFingerprintMethod() {
+        helper.createDatabase("mig8.db", 7).apply {
+            execSQL("INSERT INTO ad_fingerprint (id, podcastId, frames, frameDurationUs, status, occurrences, firstSeenAt, lastSeenAt, origin) VALUES (1, NULL, x'00', 26122, 'AD', 2, 0, 0, 'shared')")
+            close()
+        }
+        val db = helper.runMigrationsAndValidate("mig8.db", 8, true, AppDatabase.MIGRATION_7_8)
+        db.query("SELECT method, occurrences FROM ad_fingerprint WHERE id = 1").use { c ->
+            c.moveToFirst(); assertEquals("frames", c.getString(0)); assertEquals(2, c.getInt(1))
+        }
+    }
 }

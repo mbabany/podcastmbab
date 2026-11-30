@@ -175,7 +175,8 @@ fun AnalysesScreen(container: AppContainer, onOpenEpisode: (Long) -> Unit, onOpe
             Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Method("Version sans pubs", "Simplecast : l'app demande l'épisode sans les paramètres de la régie. Aucune pub insérée, rien à analyser.")
                 Method("Comparaison", "Un second téléchargement avec un autre client : ce qui n'existe que dans une version est une pub insérée (Megaphone, Art19…).")
-                Method("Bibliothèque", "Blocs audio identiques d'un épisode à l'autre : 30 s ou plus = pub, moins = générique. Reconnus ensuite sur un seul téléchargement.")
+                Method("Bibliothèque", "Blocs audio identiques à l'octet d'un épisode à l'autre : au-dessus du seuil (20 s par défaut) = pub, en dessous = générique. Reconnus ensuite sur un seul téléchargement.")
+                Method("Empreinte du son", "Même son, fichier différent : une pub enregistrée puis réencodée avec chaque épisode (ex. Zach Lowe, 2:10). L'audio est décodé sur le téléphone ; les passages de 10 s ou plus qui reviennent d'un épisode à l'autre entrent dans la bibliothèque.")
                 Method("Streaming analysé", "La version écoutée est capturée entièrement : bibliothèque dès les premières minutes, comparaison à la fin.")
                 Method("Chapitres et marquage", "Chapitres intitulés « pub » ou « sponsor », et pubs marquées à la main dans le lecteur.")
             }
@@ -230,6 +231,7 @@ fun AnalysesScreen(container: AppContainer, onOpenEpisode: (Long) -> Unit, onOpe
 private fun sourceLabel(s: AdSource) = when (s) {
     AdSource.DAI -> "par comparaison"
     AdSource.FINGERPRINT -> "par la bibliothèque"
+    AdSource.AUDIO -> "par l'empreinte du son"
     AdSource.CHAPTER -> "chapitres"
     AdSource.MANUAL -> "marquées à la main"
     AdSource.TRANSCRIPT -> "transcription"

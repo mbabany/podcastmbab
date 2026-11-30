@@ -14,8 +14,8 @@ android {
         applicationId = "com.podcastmbab"
         minSdk = 26
         targetSdk = 35
-        versionCode = 11
-        versionName = "0.6.2"
+        versionCode = 12
+        versionName = "0.7.0"
     }
 
     // Clé de signature fixe, versionnée : chaque build peut s'installer PAR-DESSUS la version

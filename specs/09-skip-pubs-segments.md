@@ -85,9 +85,21 @@ Sixième onglet de la barre du bas (seul le libellé de l'onglet actif s'affiche
 - **AC8** Un chapitre « Sponsor » est sauté si `skipAdChapters`, ignoré sinon. Un seek manuel dans un segment ne déclenche pas de saut.
 - **AC9** Un bloc commun plus court que `sharedAdMinSec` (20 s) est classé générique et n'est pas sauté ; au-delà, il est sauté automatiquement et peut être gardé.
 - **AC15** Les artefacts de jonction (zones < 10 s des deux côtés) ne sont jamais des pubs.
+- **AC17** (v0.7) Empreinte du son : un passage réencodé (bruit, volume, décalage) présent dans deux épisodes est retrouvé ; 10 s minimum, ≤ 5 min ; ≥ seuil `sharedAdMinSec` = pub, sinon générique ; reconnu ensuite dans un autre épisode (60 % du motif au moins). Pas de doublon avec un segment déjà trouvé à l'octet près. Validé sur Zach Lowe Show : pub de 2:08 → 2:51 retrouvée dans les deux épisodes précédents.
 - **AC16** (v0.6.2) L'URL réellement téléchargée est retenue (`episode.sourceUrl`). Pour un hébergeur à version propre (Simplecast), un fichier pris avec pubs (avant le nettoyage, repli sur l'URL d'origine, origine inconnue et taille ≠ version propre) est comparé à la version propre : ses pubs deviennent des zones « comparaison » et la version propre le remplace s'il n'est pas commencé. Au premier lancement de la v0.6.2, ces fichiers sont réanalysés une fois. L'Historique dit pourquoi il y a eu comparaison ou non.
 - **AC10** Supprimer un téléchargement le place en corbeille d'analyse (2 au plus par podcast) ; « Vider » le supprime définitivement.
 - **AC11** À l'abonnement, l'analyse est proposée une fois ; si elle est acceptée, les blocs communs aux 3 derniers épisodes sont dans la bibliothèque.
 - **AC12** En streaming analysé, le lecteur lit la capture pendant son téléchargement (y compris après un seek) et les segments `dai` / `fingerprint` s'appliquent. En streaming classique, seuls chapitres et pubs manuelles s'appliquent.
 - **AC13** Une bibliothèque contenant le pré-roll le fait sauter en streaming analysé dès les premières secondes.
 - **AC14** « Télécharger » un épisode entièrement capturé ne refait aucun transfert.
+
+## Empreinte du son (v0.7)
+Constat (Zach Lowe Show, 30/11) : une pub enregistrée de ~42 s revient vers 2:10 dans trois épisodes, mais **jamais identique à l'octet** : elle est intégrée à l'enregistrement puis réencodée avec l'épisode. Ni la comparaison ni la bibliothèque de trames ne la voient.
+
+- **Calcul** (`ads/AudioPrint.kt`, `ads/AudioDecoder.kt`) : décodage MediaCodec au fil de l'eau, mono, rééchantillonné à 5512 Hz ; fenêtres de 1024 échantillons tous les 256 (≈ 46 ms) ; 33 bandes logarithmiques de 300 à 2000 Hz ; un mot de 32 bits par pas (méthode Haitsma-Kalker). Gardée dans `files/audioprints/<id>.pmap` (≈ 0,5 Mo pour 2 h), même après suppression de l'audio.
+- **Recherche** (`AudioMatcher`) : votes par décalage à partir de demi-mots de 16 bits identiques, puis vérification du taux de bits différents sur des fenêtres de ~3 s (≤ 30 %), bords affinés à ~0,75 s, morceaux d'un même passage recollés.
+- **Bibliothèque** : empreintes `method = audio` dans `ad_fingerprint` ; segments `AdSource.AUDIO` (mêmes règles que la bibliothèque de trames : saut auto si pub, « Garder » possible, valables seulement pour le fichier local ou la capture).
+- **Marquage manuel** : une pub marquée à la main est apprise aussi en empreinte du son.
+- **Mise à jour** : au premier lancement de la v0.7, l'empreinte du son des épisodes déjà présents est calculée (sans nouvelle comparaison réseau).
+- **Réglage** : « Empreinte du son » (activé par défaut).
+- **Limite** : une pub vraiment lue en direct, différente à chaque épisode, reste invisible (phase 4, transcription).

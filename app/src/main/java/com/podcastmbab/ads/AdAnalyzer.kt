@@ -41,6 +41,8 @@ class AdAnalyzer(
     val framesDir get() = File(context.filesDir, "frames").apply { mkdirs() }
     val clipsDir get() = File(context.filesDir, "adclips").apply { mkdirs() }
     fun framesFile(episodeId: Long) = File(framesDir, "$episodeId.pmbf")
+    val printsDir get() = File(context.filesDir, "audioprints").apply { mkdirs() }
+    fun printFile(episodeId: Long) = File(printsDir, "$episodeId.pmap")
 
     data class Report(val compared: Boolean, val daiZones: Int, val newFingerprints: Int, val segments: Int)
 
@@ -81,7 +83,7 @@ class AdAnalyzer(
             seg.enabled && when (seg.source) {
                 AdSource.CHAPTER -> s.skipAdChapters
                 AdSource.MANUAL -> true
-                AdSource.DAI, AdSource.FINGERPRINT -> local && seg.confidence >= 0.8f
+                AdSource.DAI, AdSource.FINGERPRINT, AdSource.AUDIO -> local && seg.confidence >= 0.8f
                 else -> false
             }
         }.sumOf { it.durationMs }
@@ -113,9 +115,9 @@ class AdAnalyzer(
                 var bytes = 0L
                 var compareError: String? = null
                 val s = settings.current()
-                val decision = if (file != null) comparisonDecision(ep, file) else null
+                val decision = if (file != null && allowCompare && s.compareSecondDownload) comparisonDecision(ep, file) else null
                 val note = decision?.note
-                if (file != null && allowCompare && s.compareSecondDownload && decision!!.needed) {
+                if (file != null && decision != null && decision.needed) {
                     val r = runCatching { compareWithSecondDownload(ep, file, frames, currentlyPlaying) }
                         .onFailure { Log.w(TAG, "comparaison impossible", it); compareError = "comparaison : ${it.message}" }.getOrNull()
                     if (r != null) { frames = r.frames; daiZones = r.zones; bytes = r.bytes; compared = true }
@@ -124,9 +126,19 @@ class AdAnalyzer(
                 val keptFile = audioFile(episodes.get(episodeId) ?: ep)
                 val newFps = discoverShared(ep, frames, keptFile)
                 val segs = applyLibrary(episodeId, frames)
+                // v0.7 : empreinte du son (passages réencodés, pubs enregistrées intégrées à l'épisode)
+                var audioNew = 0
+                var audioSegs = 0
+                var audioError: String? = null
+                if (s.audioFingerprint) {
+                    runCatching { analyzeAudio(episodes.get(episodeId) ?: ep, keptFile, frames) }
+                        .onSuccess { audioNew = it.first; audioSegs = it.second }
+                        .onFailure { Log.w(TAG, "empreinte du son", it); audioError = "empreinte du son : ${it.message ?: it.javaClass.simpleName}" }
+                }
                 episodes.setAdAnalysis(episodeId, AdAnalysisState.DONE)
-                log(episodeId, kind, compared, daiZones, newFps, segs, bytes, System.currentTimeMillis() - t0, compareError, note)
-                Report(compared, daiZones, newFps, segs)
+                val err = listOfNotNull(compareError, audioError).joinToString(" ; ").ifEmpty { null }
+                log(episodeId, kind, compared, daiZones, newFps + audioNew, segs + audioSegs, bytes, System.currentTimeMillis() - t0, err, note)
+                Report(compared, daiZones, newFps + audioNew, segs + audioSegs)
             } catch (t: Throwable) {
                 episodes.setAdAnalysis(episodeId, AdAnalysisState.FAILED)
                 runCatching { log(episodeId, kind, false, 0, 0, 0, 0, System.currentTimeMillis() - t0, t.message ?: t.javaClass.simpleName) }
@@ -203,7 +215,7 @@ class AdAnalyzer(
                 // Remplacement atomique du fichier téléchargé par la version sans (ou avec moins de) pubs.
                 val tmp = File(file.path + ".swap")
                 other.copyTo(tmp, overwrite = true)
-                if (!tmp.renameTo(file)) tmp.delete() else episodes.setSourceUrl(ep.id, url)
+                if (!tmp.renameTo(file)) tmp.delete() else { episodes.setSourceUrl(ep.id, url); printFile(ep.id).delete() }
                 return CompareResult(Mp3Frames.parse(file), segs.size, otherBytes)
             }
             return CompareResult(keep, segs.size, otherBytes)
@@ -218,7 +230,7 @@ class AdAnalyzer(
      */
     private suspend fun discoverShared(ep: EpisodeEntity, frames: Mp3Frames, file: File?): Int {
         val minFrames = (MIN_AD_US / frames.frameDurationUs).toInt()
-        val existing = ads.getFingerprints().associate { it.id to it.toHashes() }
+        val existing = ads.getFingerprints().filter { !it.isAudio }.associate { it.id to it.toHashes() }
         var created = 0
         val touched = HashSet<Long>()
         for (other in episodes.getRecent(ep.podcastId, RECENT_EPISODES)) {
@@ -249,7 +261,7 @@ class AdAnalyzer(
         podcastId: Long, frames: Mp3Frames, file: File?, start: Int, length: Int, status: FingerprintStatus, origin: String,
     ): Long {
         val block = frames.hashes.copyOfRange(start, start + length)
-        val known = FrameAligner.findOccurrences(block, ads.getFingerprints().associate { it.id to it.toHashes() }).firstOrNull()
+        val known = FrameAligner.findOccurrences(block, ads.getFingerprints().filter { !it.isAudio }.associate { it.id to it.toHashes() }).firstOrNull()
         if (known != null) {
             ads.bumpFingerprint(known.patternId)
             if (status == FingerprintStatus.AD) promoteToAd(known.patternId)
@@ -275,7 +287,7 @@ class AdAnalyzer(
 
     /** Segments « empreinte » d'un épisode : pubs confirmées (saut auto) et blocs à confirmer. */
     suspend fun applyLibrary(episodeId: Long, frames: Mp3Frames): Int {
-        val fps = ads.getFingerprints().filter { it.status != FingerprintStatus.JINGLE && it.frameDurationUs == frames.frameDurationUs }
+        val fps = ads.getFingerprints().filter { !it.isAudio && it.status != FingerprintStatus.JINGLE && it.frameDurationUs == frames.frameDurationUs }
         val occ = FrameAligner.findOccurrences(frames.hashes, fps.associate { it.id to it.toHashes() })
         val byId = fps.associateBy { it.id }
         val segs = occ.map { o ->
@@ -360,6 +372,11 @@ class AdAnalyzer(
             if (episodes.get(id) == null) { f.delete(); return@forEach }
             Mp3Frames.load(f)?.let { applyLibrary(id, it) }
         }
+        printsDir.listFiles()?.forEach { f ->
+            val id = f.nameWithoutExtension.toLongOrNull() ?: return@forEach
+            if (episodes.get(id) == null) { f.delete(); return@forEach }
+            AudioPrint.load(f)?.let { applyAudioLibrary(id, it) }
+        }
     }
 
     /** Spec 09 : un segment marqué à la main devient une pub de la bibliothèque (si l'épisode a été analysé). */
@@ -371,8 +388,125 @@ class AdAnalyzer(
         val b = frames.frameAt(endMs)
         if (b - a >= (MIN_AD_US / frames.frameDurationUs) && b - a <= MAX_BLOCK_FRAMES) {
             learn(ep.podcastId, frames, file, a, b - a, FingerprintStatus.AD, "manual")
+            // Aussi en empreinte du son : la même pub réencodée dans d'autres épisodes sera reconnue.
+            AudioPrint.load(printFile(episodeId))?.let { p ->
+                val i = p.indexAt(startMs); val j = p.indexAt(endMs)
+                if (j - i >= AudioPrint.framesFor(MIN_AUDIO_SEC)) {
+                    learnAudio(ep.podcastId, p.hashes.copyOfRange(i, j), FingerprintStatus.AD, "manual", frames, file, startMs, endMs)
+                }
+            }
             reapplyAll()
         }
+    }
+
+    // ---------------------------------------------------------------- Empreinte du son (v0.7)
+
+    /** Empreinte du son de l'épisode (calculée une fois, gardée même après suppression de l'audio). */
+    private fun audioPrintOf(ep: EpisodeEntity, file: File?): AudioPrint? {
+        AudioPrint.load(printFile(ep.id))?.let { return it }
+        val f = file ?: return null
+        val p = AudioDecoder.print(f)
+        if (p.size > 0) p.save(printFile(ep.id))
+        return p
+    }
+
+    /** Renvoie (nouvelles empreintes, segments appliqués). */
+    private suspend fun analyzeAudio(ep: EpisodeEntity, file: File?, frames: Mp3Frames): Pair<Int, Int> {
+        val print = audioPrintOf(ep, file) ?: return 0 to 0
+        val created = discoverSharedAudio(ep, print, frames, file)
+        return created to applyAudioLibrary(ep.id, print)
+    }
+
+    private suspend fun audioLibrary(includeJingles: Boolean): Map<Long, IntArray> =
+        ads.getFingerprints().filter { it.isAudio && (includeJingles || it.status != FingerprintStatus.JINGLE) }
+            .associate { it.id to it.toAudioHashes() }
+
+    /** Segments déjà trouvés à l'octet près (comparaison, bibliothèque de trames) : pas de doublon « son ». */
+    private suspend fun frameSegments(episodeId: Long) =
+        ads.getSegments(episodeId).filter { it.source == AdSource.DAI || it.source == AdSource.FINGERPRINT }
+
+    private fun overlapMs(a0: Long, a1: Long, b0: Long, b1: Long) = minOf(a1, b1) - maxOf(a0, b0)
+
+    /** Passages semblables (≥ 10 s, ≤ 5 min) avec les autres épisodes du podcast → bibliothèque (pub ≥ seuil, sinon générique). */
+    private suspend fun discoverSharedAudio(ep: EpisodeEntity, print: AudioPrint, frames: Mp3Frames, file: File?): Int {
+        val minLen = AudioPrint.framesFor(MIN_AUDIO_SEC)
+        val maxLen = AudioPrint.framesFor(MAX_BLOCK_SEC)
+        val idx = AudioMatcher.Index(print.hashes)
+        val library = audioLibrary(includeJingles = true).toMutableMap()
+        val covered = frameSegments(ep.id)
+        val adMinMs = settings.current().sharedAdMinSec * 1000L
+        var created = 0
+        val touched = HashSet<Long>()
+        for (other in episodes.getRecent(ep.podcastId, RECENT_EPISODES)) {
+            if (other.id == ep.id) continue
+            val op = AudioPrint.load(printFile(other.id)) ?: continue
+            for (p in AudioMatcher.shared(op.hashes, idx, minLen)) {
+                if (p.length > maxLen) continue
+                touched += other.id
+                val startMs = print.timeMs(p.bStart)
+                val endMs = print.timeMs(p.bStart + p.length)
+                if (covered.any { overlapMs(it.startMs, it.endMs, startMs, endMs) > (endMs - startMs) / 2 }) continue
+                val block = print.hashes.copyOfRange(p.bStart, p.bStart + p.length)
+                val known = AudioMatcher.findOccurrences(block, library).firstOrNull()
+                if (known != null) {
+                    ads.bumpFingerprint(known.patternId)
+                } else {
+                    val status = if (endMs - startMs < adMinMs) FingerprintStatus.JINGLE else FingerprintStatus.AD
+                    val id = learnAudio(ep.podcastId, block, status, "shared", frames, file, startMs, endMs)
+                    library[id] = block
+                    created++
+                }
+            }
+        }
+        for (id in touched) AudioPrint.load(printFile(id))?.let { applyAudioLibrary(id, it) }
+        return created
+    }
+
+    private suspend fun learnAudio(
+        podcastId: Long, block: IntArray, status: FingerprintStatus, origin: String,
+        frames: Mp3Frames?, file: File?, startMs: Long, endMs: Long,
+    ): Long {
+        val id = ads.insertFingerprint(
+            AdFingerprintEntity(
+                podcastId = podcastId, frames = block.toLongBytes(), frameDurationUs = AudioPrint.HOP_US,
+                status = status, origin = origin, method = AdFingerprintEntity.METHOD_AUDIO,
+            )
+        )
+        if (file != null && frames != null && frames.size > 0) {
+            val a = frames.frameAt(startMs); val b = frames.frameAt(endMs)
+            if (b > a) extractClip(frames, file, a, b - a, File(clipsDir, "$id.mp3"))?.let { ads.setClip(id, it.path) }
+        }
+        return id
+    }
+
+    /** Segments « son » d'un épisode : pubs de la bibliothèque reconnues même réencodées. */
+    suspend fun applyAudioLibrary(episodeId: Long, print: AudioPrint): Int {
+        val fps = ads.getFingerprints().filter { it.isAudio && it.status != FingerprintStatus.JINGLE }
+        val byId = fps.associateBy { it.id }
+        val covered = frameSegments(episodeId)
+        val segs = AudioMatcher.findOccurrences(print.hashes, fps.associate { it.id to it.toAudioHashes() })
+            .map { o ->
+                val fp = byId.getValue(o.patternId)
+                AdSegmentEntity(
+                    episodeId = episodeId, startMs = print.timeMs(o.start), endMs = print.timeMs(o.start + o.length),
+                    source = AdSource.AUDIO, confidence = if (fp.status == FingerprintStatus.AD) 1f else 0.6f,
+                    fingerprintId = fp.id,
+                )
+            }
+            .filter { s -> covered.none { overlapMs(it.startMs, it.endMs, s.startMs, s.endMs) > s.durationMs / 2 } }
+        ads.replaceSegments(episodeId, AdSource.AUDIO, segs)
+        return segs.size
+    }
+
+    /**
+     * v0.7 : calcule l'empreinte du son des épisodes déjà sur le téléphone (sans nouvelle comparaison réseau),
+     * pour que la bibliothèque « son » démarre avec l'historique.
+     */
+    suspend fun printExistingV07(enqueue: suspend (Long) -> Unit) = withContext(Dispatchers.IO) {
+        val prefs = context.getSharedPreferences("ads_migrations", Context.MODE_PRIVATE)
+        if (prefs.getBoolean("v07", false)) return@withContext
+        episodes.getWithAudioFiles().sortedBy { it.pubDate }.forEach { if (!printFile(it.id).exists()) enqueue(it.id) }
+        prefs.edit().putBoolean("v07", true).apply()
     }
 
     private fun extractClip(frames: Mp3Frames, file: File, start: Int, length: Int, out: File): File? = runCatching {
@@ -436,6 +570,9 @@ class AdAnalyzer(
         /** Bloc commun entre épisodes plus court que 30 s : générique probable. */
         const val JINGLE_MAX_MS = 30_000L
         const val MIN_DAI_MS = MIN_DAI_US / 1000
+        /** Passage semblable retenu par l'empreinte du son : 10 s minimum (en dessous, trop de faux positifs). */
+        const val MIN_AUDIO_SEC = 10.0
+        const val MAX_BLOCK_SEC = 300.0
     }
 }
 
@@ -449,3 +586,11 @@ fun AdFingerprintEntity.toHashes(): LongArray {
     val bb = ByteBuffer.wrap(frames)
     return LongArray(frames.size / 8) { bb.getLong() }
 }
+
+fun IntArray.toLongBytes(): ByteArray {
+    val bb = ByteBuffer.allocate(size * 8)
+    for (v in this) bb.putLong(v.toLong())
+    return bb.array()
+}
+
+fun AdFingerprintEntity.toAudioHashes(): IntArray = toHashes().let { l -> IntArray(l.size) { l[it].toInt() } }

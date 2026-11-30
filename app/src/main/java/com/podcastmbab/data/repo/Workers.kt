@@ -159,7 +159,7 @@ class AdAnalysisWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker
         val c = (applicationContext as PodcastMbabApp).container
         val id = inputData.getLong(KEY_EPISODE, -1)
         return try {
-            c.ads.analyze(id, allowCompare = true) { c.player.state.value.episodeId }
+            c.ads.analyze(id, allowCompare = inputData.getBoolean(KEY_COMPARE, true)) { c.player.state.value.episodeId }
             Result.success()
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
@@ -168,7 +168,10 @@ class AdAnalysisWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker
         }
     }
 
-    companion object { const val KEY_EPISODE = "episodeId" }
+    companion object {
+        const val KEY_EPISODE = "episodeId"
+        const val KEY_COMPARE = "compare"
+    }
 }
 
 /**

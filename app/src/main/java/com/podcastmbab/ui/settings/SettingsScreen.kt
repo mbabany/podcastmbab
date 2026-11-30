@@ -112,6 +112,11 @@ fun SettingsScreen(container: AppContainer, onOpenAdLibrary: () -> Unit = {}) {
             "Bloc commun = pub à partir de", s.sharedAdMinSec.toFloat(), 5f..90f, 16,
             { "${it.toInt()} s (en dessous : générique)" },
         ) { v -> update { it.copy(sharedAdMinSec = v.toInt()) } }
+        SwitchRow(
+            "Empreinte du son",
+            "Reconnaît une pub réencodée d'un épisode à l'autre (pubs enregistrées intégrées à l'épisode). Décode l'audio sur le téléphone, en arrière-plan.",
+            s.audioFingerprint,
+        ) { v -> update { it.copy(audioFingerprint = v) } }
         SwitchRow("Sauter les chapitres « pub »", "Chapitres intitulés pub, sponsor, ad…", s.skipAdChapters) { v -> update { it.copy(skipAdChapters = v) } }
         SwitchRow("Son au saut d'une pub", "Petit bip discret quand une pub est sautée.", s.adSkipSound) { v -> update { it.copy(adSkipSound = v) } }
         val unknown by remember { container.db.adDao().observeUnknownCount() }.collectAsStateWithLifecycle(0)

@@ -129,16 +129,16 @@ class DownloadRepository(
     }
 
     /** Lance l'analyse des pubs d'un épisode téléchargé (comparaison réseau selon les réglages). */
-    suspend fun enqueueAnalysis(episodeId: Long) {
+    suspend fun enqueueAnalysis(episodeId: Long, compare: Boolean = true) {
         val s = settings.current()
         val network = when {
-            !s.compareSecondDownload -> NetworkType.NOT_REQUIRED
+            !compare || !s.compareSecondDownload -> NetworkType.NOT_REQUIRED
             s.compareOnMobileData -> NetworkType.CONNECTED
             else -> NetworkType.UNMETERED
         }
         episodes.setAdAnalysis(episodeId, com.podcastmbab.data.db.AdAnalysisState.PENDING)
         val req = OneTimeWorkRequestBuilder<AdAnalysisWorker>()
-            .setInputData(workDataOf(AdAnalysisWorker.KEY_EPISODE to episodeId))
+            .setInputData(workDataOf(AdAnalysisWorker.KEY_EPISODE to episodeId, AdAnalysisWorker.KEY_COMPARE to compare))
             .setConstraints(Constraints.Builder().setRequiredNetworkType(network).setRequiresStorageNotLow(true).build())
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 1, TimeUnit.MINUTES)
             .build()
