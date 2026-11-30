@@ -270,7 +270,7 @@ class PlaybackService : MediaSessionService() {
         val id = mediaId.toLongOrNull() ?: return null
         val ewp = episodeDao.getWithPodcast(id) ?: return null
         val ep = ewp.episode
-        val uri = ep.localPath?.let(::File)?.takeIf { it.exists() }?.let(Uri::fromFile) ?: Uri.parse(ep.audioUrl)
+        val uri = ep.localPath?.let(::File)?.takeIf { it.exists() }?.let(Uri::fromFile) ?: Uri.parse(container.settings.current().audioUrl(ep.audioUrl))
         val artwork = (ep.imageUrl ?: ewp.podcast.artworkUrl)?.let(Uri::parse)
         return MediaItem.Builder()
             .setMediaId(mediaId)

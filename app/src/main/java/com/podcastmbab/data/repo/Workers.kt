@@ -39,11 +39,27 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
         dao.updateDownload(id, DownloadState.RUNNING, 0, null)
 
         try {
-            val already = if (part.exists()) part.length() else 0L
-            val req = Request.Builder().url(episode.audioUrl).apply {
-                if (already > 0) header("Range", "bytes=$already-")
-            }.build()
-            Http.client.newCall(req).execute().use { resp ->
+            // Spec 09 : URL nettoyée (sans préfixes de mesure ni paramètres de pubs insérées).
+            val cleanedUrl = container.settings.current().audioUrl(episode.audioUrl)
+            val urlFile = File(dir, "$id.url")
+            // Ne jamais reprendre un .part commencé avec une autre URL (versions différentes du fichier).
+            if (part.exists() && urlFile.exists() && urlFile.readText() != cleanedUrl) part.delete()
+            var url = cleanedUrl
+            var already = if (part.exists()) part.length() else 0L
+            fun call(u: String, from: Long) = Http.client.newCall(
+                Request.Builder().url(u).apply { if (from > 0) header("Range", "bytes=$from-") }.build()
+            ).execute()
+            var response = call(url, already)
+            if (!response.isSuccessful && response.code in 400..499 && url != episode.audioUrl) {
+                // Repli : l'hébergeur refuse l'URL nettoyée → URL d'origine du flux.
+                response.close()
+                part.delete()
+                url = episode.audioUrl
+                already = 0
+                response = call(url, 0)
+            }
+            urlFile.writeText(url)
+            response.use { resp ->
                 if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
                 val resumed = resp.code == 206 && already > 0
                 val body = resp.body ?: throw IOException("Corps vide")
@@ -73,6 +89,7 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
                 }
             }
             if (!part.renameTo(target)) throw IOException("Renommage impossible")
+            File(dir, "$id.url").delete()
             dao.updateDownload(id, DownloadState.DONE, 100, target.absolutePath)
             // Les chapitres ID3 sont maintenant lisibles localement.
             dao.get(id)?.let { container.chapters.ensureChapters(it) }

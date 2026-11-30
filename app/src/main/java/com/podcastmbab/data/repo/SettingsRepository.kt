@@ -29,7 +29,15 @@ data class Settings(
     val wifiOnlyDownloads: Boolean = true,
     val autoDeletePlayed: Boolean = true,
     val refreshIntervalH: Int = 24,
+    /** Spec 09 : sauter les intermédiaires de mesure d'audience (Podtrac, Podsights…). */
+    val skipTrackingPrefixes: Boolean = true,
+    /** Spec 09 : demander la version sans pubs insérées quand l'hébergeur le permet (Simplecast). */
+    val stripInsertedAds: Boolean = true,
 ) {
+    /** URL audio réellement utilisée pour lire / télécharger (l'URL du flux reste intacte en base). */
+    fun audioUrl(feedUrl: String): String =
+        com.podcastmbab.data.remote.AudioUrls.clean(feedUrl, skipTrackingPrefixes, stripInsertedAds).url
+
     fun speedFor(p: PodcastEntity?) = p?.speedOverride ?: defaultSpeed
     fun introFor(p: PodcastEntity?) = p?.skipIntroSecOverride ?: skipIntroSec
     fun outroFor(p: PodcastEntity?) = p?.skipOutroSecOverride ?: skipOutroSec
@@ -63,6 +71,8 @@ class SettingsRepository(private val context: Context) {
         val wifi = booleanPreferencesKey("wifiOnlyDownloads")
         val autoDelete = booleanPreferencesKey("autoDeletePlayed")
         val refresh = intPreferencesKey("refreshIntervalH")
+        val skipPrefixes = booleanPreferencesKey("skipTrackingPrefixes")
+        val stripAds = booleanPreferencesKey("stripInsertedAds")
     }
 
     val settings: Flow<Settings> = context.dataStore.data.map { it.toSettings() }
@@ -85,6 +95,8 @@ class SettingsRepository(private val context: Context) {
             wifiOnlyDownloads = this[K.wifi] ?: d.wifiOnlyDownloads,
             autoDeletePlayed = this[K.autoDelete] ?: d.autoDeletePlayed,
             refreshIntervalH = this[K.refresh] ?: d.refreshIntervalH,
+            skipTrackingPrefixes = this[K.skipPrefixes] ?: d.skipTrackingPrefixes,
+            stripInsertedAds = this[K.stripAds] ?: d.stripInsertedAds,
         )
     }
 
@@ -104,6 +116,8 @@ class SettingsRepository(private val context: Context) {
             prefs[K.wifi] = s.wifiOnlyDownloads
             prefs[K.autoDelete] = s.autoDeletePlayed
             prefs[K.refresh] = s.refreshIntervalH
+            prefs[K.skipPrefixes] = s.skipTrackingPrefixes
+            prefs[K.stripAds] = s.stripInsertedAds
         }
     }
 }

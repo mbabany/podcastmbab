@@ -1,39 +1,61 @@
-# 09 — Skip des pubs par segments
+# 09 — Pubs insérées : versions propres, comparaison, empreintes, saut de segments
 
 ## Objectif
-Moteur générique de saut de segments, alimenté par plusieurs sources (chapitres, manuel, DAI, détection P4).
+Supprimer les pubs **insérées par le serveur** (insertion dynamique, ou DAI), qu'elles soient lues par un comédien ou **par l'animateur lui-même** : l'expérience montre qu'une bonne partie des pubs « lues par l'animateur » sont des enregistrements collés dynamiquement. Les pubs réellement enregistrées dans l'émission relèvent de la spec 10.
 
-## Comportement
-- `SkipEngine` (dans le service) observe la position toutes les 250 ms (et sur chaque `onPositionDiscontinuity`).
-- Si la position entre dans un segment `enabled` et que la politique le permet → `seekTo(endMs)` ; affiche une snackbar / notification « Pub sautée (0:47) · Annuler » 5 s.
-- Politique selon la source :
+## Résultats de l'expérience du 30/11/2026 (6 podcasts)
+| Podcast | Hébergeur | Mécanisme | Solution |
+|---|---|---|---|
+| Dunc'd On, 99% Invisible, This American Life | Simplecast | pubs insérées si l'URL contient les paramètres AdsWizz `awCollectionId` / `awEpisodeId` | **retirer ces paramètres** : version d'origine, durée égale à celle du flux |
+| Zach Lowe Show (The Ringer) | Megaphone | pubs différentes à **chaque** requête (y compris pré-roll lu par l'animateur) | **comparer 2 téléchargements** |
+| French History Podcast | Art19 | pubs selon le client ; ~2 min identiques pour tous (pub insérée de 71 s, pub lue par l'animateur de 57 s) | comparaison **+ bibliothèque d'empreintes** (blocs identiques entre épisodes) |
+| Grands dossiers de l'Histoire (F. Ferrand) | Audiomeans | aucune insertion, aucune pub | — |
+
+Toutes les insertions observées conservent les trames MP3 de l'émission **à l'identique** : la comparaison se fait sur les trames, à l'octet près, en moins d'une seconde.
+
+## Étape 1 — Nettoyage d'URL (v0.4)
+`AudioUrls.clean(url)` est appliqué à l'URL audio au moment de lire, de télécharger ou de lire les chapitres ID3. L'URL du flux reste intacte en base.
+1. **Intermédiaires de mesure** (`pdst.fm`, `dts.podtrac.com`, `mgln.ai`, `pfx.vpixl.com`, `prefix.up.audio`, `pscrb.fm`, `tracking.swap.fm`, `chtbl.com`, `op3.dev`…) : ils ne font que rediriger, et l'URL réelle est écrite dans leur chemin. On les retire, y compris en chaîne (jusqu'à 4 relevés sur This American Life). Réglage « Contourner les intermédiaires de mesure », activé par défaut.
+2. **Simplecast** (`*.simplecastaudio.com`) : on retire les paramètres `aw*`. Réglage « Version sans pubs insérées », activé par défaut.
+3. **Repli** : si l'hébergeur refuse l'URL nettoyée (erreur 4xx), le téléchargement repart avec l'URL d'origine. Un téléchargement interrompu n'est jamais repris avec une autre URL, car les deux versions du fichier diffèrent.
+4. Effet secondaire utile : sur une version propre, les chapitres ID3 et JSON sont alignés avec l'audio.
+
+## Étape 2 — Comparaison de deux téléchargements (v0.5)
+- Pour les hébergeurs sans version propre connue (Megaphone, Art19…), et seulement pour les podcasts où c'est activé : second téléchargement en Wi-Fi, avec un autre User-Agent et sans cookies.
+- Les deux fichiers sont découpés en trames MP3, avec l'empreinte de chaque trame hors en-tête. On cherche les blocs communs par k-grammes de 8 trames, puis on garde une chaîne croissante de blocs.
+- Une zone d'un fichier sans équivalent dans l'autre est une pub. **On ignore les zones de moins de 3 s présentes des deux côtés avec la même durée** : ce sont des artefacts de jonction (vu sur Megaphone).
+- Le fichier gardé est le plus court. Ses zones de pub deviennent des segments `dai`.
+- Contrôle : contenu commun proche de `itunes:duration`, sinon des pubs communes restent probablement (étape 3).
+
+## Étape 3 — Bibliothèque d'empreintes (v0.6)
+- Les blocs de 3 s ou plus **identiques entre deux épisodes différents** du même podcast, ou entre podcasts, sont des candidats : pubs répétées ou génériques.
+- Chaque bloc est stocké sous la forme de la suite des empreintes de ses trames (`ad_fingerprint` : podcastId?, empreintes, durée, statut), quelques Ko.
+- Statut : `ad` (confirmé ou appris), `jingle` (à ne jamais sauter), `unknown`. Un bloc présent dans **tous** les épisodes depuis plus de 30 jours est proposé comme générique. L'utilisateur confirme d'un geste (« C'est une pub » / « C'est le générique »).
+- Ensuite, un seul téléchargement suffit : chaque épisode téléchargé est comparé à la bibliothèque, et les correspondances `ad` deviennent des segments `fingerprint`.
+- Limite : fichiers réencodés d'un seul tenant (Audiomeans, radios), où les blocs ne sont pas identiques à l'octet. Il faudra une empreinte audio robuste (spectrale, tolérante), à faire avec la spec 10.
+
+## Étape 4 — Moteur de saut de segments (v0.5)
+- `ad_segment(id, episodeId, startMs, endMs, source = chapter|manual|dai|fingerprint|transcript|model, confidence, enabled)`.
+- `SkipEngine` observe la position toutes les 250 ms (et à chaque `onPositionDiscontinuity`). En entrant dans un segment actif, saut à `endMs`, plus une snackbar « Pub sautée (0:47) · Annuler » pendant 5 s.
+- Politique par source :
+
   | Source | Comportement |
-  |--------|-------------|
-  | `chapter` (chapitre `isAd`) | auto si `skipAdChapters` |
-  | `manual` | toujours auto |
-  | `dai` | auto si confiance ≥ 0,8 |
-  | `transcript`/`model` | selon `skipDetectedAds` : auto, ou bouton « Passer la pub ▶▶ » visible pendant le segment |
-- Un segment n'est sauté qu'une fois par session de lecture ; si l'utilisateur seek manuellement à l'intérieur, on ne le re-saute pas.
-- **Annuler** : revient à `startMs` et marque le segment ignoré pour cette session ; 3 annulations sur une source pour un podcast → proposition de désactiver cette source pour ce podcast.
-- Segments contigus (écart < 2 s) fusionnés.
-
-### Marquage manuel
-- Dans le lecteur, menu ⋮ → « Marquer une pub » : bouton « Début ici » puis « Fin ici » (avec ±5 s d'ajustement fin), ou édition dans la liste des segments.
-- Les segments manuels sont exportables (JSON) pour constituer le jeu d'entraînement (spec 10).
-
-### DAI (expérimental, désactivé par défaut)
-- Deuxième téléchargement de l'épisode, à ≥ 1 h d'écart avec un autre User-Agent.
-- Empreintes audio (énergie par bandes, fenêtres 1 s, hash) ; alignement des deux fichiers ; les zones présentes dans un seul fichier ou différentes = pubs insérées.
-- Confiance = proportion de fenêtres divergentes cohérentes.
-
-## UI
-- Barre de progression : segments colorés (orange = auto, jaune pointillé = à confirmer).
-- Liste « Segments » de l'épisode : début, fin, source, confiance, interrupteur, supprimer.
+  |---|---|
+  | `chapter` (chapitre `isAd`) | automatique si `skipAdChapters` |
+  | `manual` | toujours automatique |
+  | `dai`, `fingerprint` | automatique si confiance ≥ 0,8 |
+  | `transcript`, `model` | selon `skipDetectedAds` : automatique, ou bouton « Passer la pub ▶▶ » |
+- Un segment n'est sauté qu'une fois par session. Un seek manuel dans un segment ne déclenche pas de saut. Segments séparés de moins de 2 s fusionnés.
+- **Annuler** : retour à `startMs`, segment ignoré pour la session. Après 3 annulations sur une même source pour un podcast, l'app propose de la désactiver pour ce podcast.
+- **Marquage manuel** : menu ⋮ du lecteur › « Marquer une pub » (Début ici / Fin ici, ajustement ±5 s). Un segment manuel alimente la bibliothèque d'empreintes.
+- Barre de progression : segments colorés (orange = automatique, pointillé = à confirmer). Liste des segments de l'épisode : début, fin, source, confiance, interrupteur, supprimer.
 
 ## Critères d'acceptation
-- **AC1** Un segment manuel [60 s, 120 s) est sauté : la lecture passe de 60 s à 120 s.
-- **AC2** « Annuler » revient à 60 s et le segment n'est plus sauté dans cette session.
-- **AC3** Un chapitre « Sponsor » est sauté si `skipAdChapters`, ignoré sinon.
-- **AC4** Un seek manuel dans un segment ne déclenche pas de saut.
-- **AC5** Segments à 1 s d'écart fusionnés.
-- **AC6** En mode « demander », le bouton « Passer la pub » apparaît pendant le segment et saute à sa fin.
+- **AC1** Les intermédiaires de mesure sont retirés, y compris en chaîne (URL réelles de 99% Invisible, This American Life, Zach Lowe et French History en test).
+- **AC2** Pour Simplecast, les paramètres `aw*` sont retirés et les autres conservés ; aucun autre hébergeur n'est modifié.
+- **AC3** Si l'URL nettoyée renvoie une erreur 4xx, le téléchargement réussit avec l'URL d'origine.
+- **AC4** Chaque réglage (intermédiaires, version sans pubs) désactive son étape.
+- **AC5** La comparaison de deux versions d'un épisode Megaphone retrouve pré-roll, coupures et post-roll, et ignore les artefacts de moins de 3 s.
+- **AC6** Un bloc identique entre deux épisodes Art19 est enregistré dans la bibliothèque puis reconnu dans un troisième épisode, sur un seul téléchargement.
+- **AC7** Un segment manuel [60 s, 120 s) est sauté ; « Annuler » revient à 60 s et le segment n'est plus sauté dans la session.
+- **AC8** Un chapitre « Sponsor » est sauté si `skipAdChapters`, ignoré sinon. Un seek manuel dans un segment ne déclenche pas de saut.

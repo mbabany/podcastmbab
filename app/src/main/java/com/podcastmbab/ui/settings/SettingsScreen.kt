@@ -78,8 +78,19 @@ fun SettingsScreen(container: AppContainer) {
         BackupSection(container)
 
         Section("Pubs")
+        SwitchRow(
+            "Version sans pubs insérées",
+            "Quand l'hébergeur le permet (Simplecast : 99% Invisible, This American Life, Dunc'd On…). S'applique aux prochains téléchargements et lectures.",
+            s.stripInsertedAds,
+        ) { v -> update { it.copy(stripInsertedAds = v) } }
+        SwitchRow(
+            "Contourner les intermédiaires de mesure",
+            "Va directement chez l'hébergeur sans passer par Podtrac, Podsights, Chartable…",
+            s.skipTrackingPrefixes,
+        ) { v -> update { it.copy(skipTrackingPrefixes = v) } }
         Text(
-            "Saut des pubs par chapitres, puis détection des pubs lues par l'animateur : à venir (phases 3 et 4).",
+            "À venir : comparaison de deux téléchargements et bibliothèque d'empreintes de pubs (Megaphone, Art19…), " +
+                "puis détection des pubs enregistrées dans l'émission.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(16.dp),
         )

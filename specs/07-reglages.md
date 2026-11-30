@@ -19,6 +19,8 @@ Centraliser tous les réglages ; certains peuvent être surchargés par podcast.
 | `wifiOnlyDownloads` | Télécharger en Wi-Fi uniquement | bool | true |
 | `autoDeletePlayed` | Supprimer les épisodes terminés | bool | true |
 | `refreshIntervalH` | Fréquence de rafraîchissement | 1/3/6/12/24/48 h | 24 |
+| `stripInsertedAds` | Version sans pubs insérées (Simplecast) | bool | true |
+| `skipTrackingPrefixes` | Contourner les intermédiaires de mesure | bool | true |
 | `skipAdChapters` | Sauter les chapitres « pub » (P3) | bool | true |
 | `skipDetectedAds` | Sauter les pubs détectées (P4) | off / demander / auto | demander |
 | `adDetectionWhen` | Analyse des épisodes (P4) | jamais / en charge + Wi-Fi / toujours | en charge + Wi-Fi |

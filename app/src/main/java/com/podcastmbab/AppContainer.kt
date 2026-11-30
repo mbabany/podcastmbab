@@ -19,7 +19,7 @@ class AppContainer(context: Context) {
     val itunes = ITunesApi()
     val downloads = DownloadRepository(context, db, settings)
     val podcasts = PodcastRepository(db, RssParser { Xml.newPullParser() }) { downloads }
-    val chapters = ChapterRepository(db)
+    val chapters = ChapterRepository(db, settings)
     val backup = com.podcastmbab.data.repo.BackupRepository(db, settings, podcasts)
     val playback = PlaybackBridge()
     val player = PlayerConnection(context)

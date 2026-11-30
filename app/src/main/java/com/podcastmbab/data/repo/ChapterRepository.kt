@@ -18,7 +18,7 @@ import java.io.File
 import java.io.RandomAccessFile
 
 /** Spec 06 — résolution des chapitres : JSON > ID3 > description. */
-class ChapterRepository(private val db: AppDatabase) {
+class ChapterRepository(private val db: AppDatabase, private val settings: SettingsRepository) {
     private val dao = db.chapterDao()
     private val mutex = Mutex()
     private val attempted = mutableSetOf<Long>()
@@ -63,9 +63,11 @@ class ChapterRepository(private val db: AppDatabase) {
             }
         } else {
             if (!e.audioUrl.substringBefore('?').endsWith(".mp3", ignoreCase = true)) return@withContext emptyList()
-            val header = Http.getBytes(e.audioUrl, rangeEnd = 9) ?: return@withContext emptyList()
+            // Même URL que la lecture : les chapitres ID3 d'une version sans pubs insérées sont bien alignés.
+            val url = settings.current().audioUrl(e.audioUrl)
+            val header = Http.getBytes(url, rangeEnd = 9) ?: return@withContext emptyList()
             val size = Id3ChapterParser.tagSize(header) ?: return@withContext emptyList()
-            val bytes = Http.getBytes(e.audioUrl, rangeEnd = minOf(size, MAX_TAG).toLong() - 1) ?: return@withContext emptyList()
+            val bytes = Http.getBytes(url, rangeEnd = minOf(size, MAX_TAG).toLong() - 1) ?: return@withContext emptyList()
             Id3ChapterParser.parse(bytes)
         }
     }
