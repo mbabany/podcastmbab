@@ -119,6 +119,7 @@ fun SettingsScreen(container: AppContainer, onOpenAdLibrary: () -> Unit = {}) {
         ) { v -> update { it.copy(audioFingerprint = v) } }
         SwitchRow("Sauter les chapitres « pub »", "Chapitres intitulés pub, sponsor, ad…", s.skipAdChapters) { v -> update { it.copy(skipAdChapters = v) } }
         SwitchRow("Son au saut d'une pub", "Petit bip discret quand une pub est sautée.", s.adSkipSound) { v -> update { it.copy(adSkipSound = v) } }
+        com.podcastmbab.ui.ads.BackgroundAnalysisCard(container)
         val unknown by remember { container.db.adDao().observeUnknownCount() }.collectAsStateWithLifecycle(0)
         Row(
             Modifier.fillMaxWidth().clickable(onClick = onOpenAdLibrary).padding(horizontal = 16.dp, vertical = 14.dp),

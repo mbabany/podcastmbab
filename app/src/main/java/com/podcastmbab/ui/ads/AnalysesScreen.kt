@@ -107,13 +107,6 @@ fun AnalysesScreen(container: AppContainer, onOpenEpisode: (Long) -> Unit, onOpe
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var confirmCancelAll by remember { mutableStateOf(false) }
 
-    val runner by container.analysisQueue.runner.collectAsStateWithLifecycle()
-    var batteryExempt by remember { mutableStateOf(com.podcastmbab.data.repo.isBatteryExempt(ctx)) }
-    androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
-        batteryExempt = com.podcastmbab.data.repo.isBatteryExempt(ctx)
-        onPauseOrDispose { }
-    }
-
     val activeCaptures = captures.filter { !it.value.done && it.value.error == null }
     val activeBoots = bootstraps.filter { it.state == WorkInfo.State.RUNNING || it.state == WorkInfo.State.ENQUEUED }
 
@@ -136,32 +129,7 @@ fun AnalysesScreen(container: AppContainer, onOpenEpisode: (Long) -> Unit, onOpe
             }
         }
         // Spec 09 AC20 : analyse au premier plan, sinon ralentie / en pause hors de l'app
-        if (!batteryExempt) item {
-            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
-                Column(Modifier.padding(12.dp)) {
-                    Text("Analyse en arrière-plan", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                    Text(
-                        "Hors de l'app, Android ralentit ou met en pause l'analyse si elle n'a pas démarré pendant que l'app était ouverte. " +
-                            "Autorisez l'app à ignorer l'optimisation de batterie pour qu'elle continue toujours. " +
-                            "Sur HONOR, aussi : Paramètres › Batterie › Lancement d'applications › podcastmbab › Gérer manuellement, tout activer.",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    TextButton(onClick = {
-                        runCatching {
-                            ctx.startActivity(
-                                android.content.Intent(
-                                    android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                                    android.net.Uri.parse("package:${ctx.packageName}"),
-                                )
-                            )
-                        }
-                    }) { Text("Autoriser") }
-                }
-            }
-        }
-        if (runner == "worker") item {
-            Muted("Analyse en tâche ordinaire : ouvrez l'app pour la passer au premier plan (plus rapide, continue hors de l'app).")
-        }
+        item { BackgroundAnalysisCard(container) }
         if (running.isEmpty() && activeCaptures.isEmpty() && activeBoots.isEmpty()) item {
             Muted("Aucune analyse en cours.")
         }
@@ -390,5 +358,63 @@ fun AnalysisItem(title: String, status: String, step: com.podcastmbab.ads.Analys
             }
         }
         TextButton(onClick = onCancel) { Text("Annuler") }
+    }
+}
+
+/**
+ * Spec 09 AC20 — état de l'analyse en arrière-plan, toujours visible (onglet Analyses, Réglages › Pubs) :
+ * exemption d'optimisation batterie, mode de la file (premier plan ou tâche ordinaire), réglage HONOR.
+ */
+@Composable
+fun BackgroundAnalysisCard(container: AppContainer) {
+    val ctx = LocalContext.current
+    val runner by container.analysisQueue.runner.collectAsStateWithLifecycle()
+    var exempt by remember { mutableStateOf(com.podcastmbab.data.repo.isBatteryExempt(ctx)) }
+    androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
+        exempt = com.podcastmbab.data.repo.isBatteryExempt(ctx)
+        onPauseOrDispose { }
+    }
+    fun open(vararg intents: android.content.Intent) {
+        for (i in intents) if (runCatching { ctx.startActivity(i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess) return
+    }
+    Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+        Column(Modifier.padding(12.dp)) {
+            Text("Analyse en arrière-plan", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+            Text(
+                if (exempt) "✓ Optimisation de batterie désactivée pour l'app : l'analyse peut démarrer et continuer hors de l'app."
+                else "Optimisation de batterie active : hors de l'app, Android ralentit ou met en pause l'analyse (sauf si elle a démarré app ouverte).",
+                style = MaterialTheme.typography.bodySmall,
+                color = if (exempt) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+            )
+            Text(
+                when (runner) {
+                    "service" -> "En ce moment : analyse au premier plan (notification « Analyse des pubs »)."
+                    "worker" -> "En ce moment : tâche ordinaire, plus lente hors de l'app. Ouvrir l'app la passe au premier plan."
+                    else -> "En ce moment : aucune analyse en file."
+                },
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                "Sur HONOR, en plus : Paramètres › Batterie › Lancement d'applications › podcastmbab › Gérer manuellement, tout activer.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+            Row {
+                if (!exempt) TextButton(onClick = {
+                    open(
+                        android.content.Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, android.net.Uri.parse("package:${ctx.packageName}")),
+                        android.content.Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
+                    )
+                }) { Text("Autoriser") }
+                TextButton(onClick = {
+                    open(
+                        // Gestionnaire de lancement HONOR / Huawei, sinon fiche de l'app
+                        android.content.Intent().setClassName("com.hihonor.systemmanager", "com.hihonor.systemmanager.startupmgr.ui.StartupNormalAppListActivity"),
+                        android.content.Intent().setClassName("com.huawei.systemmanager", "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity"),
+                        android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:${ctx.packageName}")),
+                    )
+                }) { Text("Lancement d'applications") }
+            }
+        }
     }
 }
