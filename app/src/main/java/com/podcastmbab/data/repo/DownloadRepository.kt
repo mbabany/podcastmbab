@@ -50,10 +50,51 @@ class DownloadRepository(
         if (e.downloadState != DownloadState.DONE) episodes.updateDownload(episodeId, DownloadState.NONE, 0, null)
     }
 
-    suspend fun delete(episodeId: Long) {
+    /** Corbeille d'analyse : fichiers supprimés gardés cachés pour la bibliothèque d'empreintes (spec 09 étape 3). */
+    val analysisDir: File get() = File(context.filesDir, "analysis").apply { mkdirs() }
+
+    /**
+     * Supprime le téléchargement. Par défaut (réglage « Garder pour l'analyse »), le fichier part dans la
+     * corbeille d'analyse : au plus [KEEP_PER_PODCAST] par podcast, les plus anciens sont effacés.
+     * [permanent] = suppression définitive.
+     */
+    suspend fun delete(episodeId: Long, permanent: Boolean = false) {
         cancel(episodeId)
-        episodes.get(episodeId)?.localPath?.let { File(it).delete() }
+        val e = episodes.get(episodeId)
+        val path = e?.localPath
+        if (e != null && path != null) {
+            val f = File(path)
+            if (!permanent && settings.current().keepForAnalysis && f.exists()) {
+                val dest = File(analysisDir, f.name)
+                if (f.renameTo(dest)) {
+                    e.analysisPath?.takeIf { it != dest.path }?.let { File(it).delete() }
+                    episodes.setAnalysisPath(episodeId, dest.path, System.currentTimeMillis())
+                    pruneAnalysis(e.podcastId)
+                } else f.delete()
+            } else f.delete()
+        }
         episodes.updateDownload(episodeId, DownloadState.NONE, 0, null)
+    }
+
+    private suspend fun pruneAnalysis(podcastId: Long) {
+        episodes.getAnalysisKept(podcastId).drop(KEEP_PER_PODCAST).forEach { old ->
+            old.analysisPath?.let { File(it).delete() }
+            episodes.setAnalysisPath(old.id, null, 0)
+        }
+    }
+
+    /** Vide la corbeille d'analyse (suppression définitive des fichiers audio ; les empreintes restent). */
+    suspend fun purgeAnalysis() {
+        episodes.getAllAnalysisKept().forEach { e ->
+            e.analysisPath?.let { File(it).delete() }
+            episodes.setAnalysisPath(e.id, null, 0)
+        }
+    }
+
+    /** Fichier téléchargé pour l'initialisation de la bibliothèque, mis directement en corbeille d'analyse. */
+    suspend fun keepForAnalysis(episodeId: Long, podcastId: Long, file: File) {
+        episodes.setAnalysisPath(episodeId, file.path, System.currentTimeMillis())
+        pruneAnalysis(podcastId)
     }
 
     /** Spec 04 AC5 : supprime les épisodes terminés depuis plus de 24 h. */
@@ -70,7 +111,40 @@ class DownloadRepository(
         wm.enqueueUniquePeriodicWork("refresh", ExistingPeriodicWorkPolicy.UPDATE, req)
     }
 
+    /** Lance l'analyse des pubs d'un épisode téléchargé (comparaison réseau selon les réglages). */
+    suspend fun enqueueAnalysis(episodeId: Long) {
+        val s = settings.current()
+        val network = when {
+            !s.compareSecondDownload -> NetworkType.NOT_REQUIRED
+            s.compareOnMobileData -> NetworkType.CONNECTED
+            else -> NetworkType.UNMETERED
+        }
+        episodes.setAdAnalysis(episodeId, com.podcastmbab.data.db.AdAnalysisState.PENDING)
+        val req = OneTimeWorkRequestBuilder<AdAnalysisWorker>()
+            .setInputData(workDataOf(AdAnalysisWorker.KEY_EPISODE to episodeId))
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(network).setRequiresStorageNotLow(true).build())
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 1, TimeUnit.MINUTES)
+            .build()
+        wm.enqueueUniqueWork("adanalysis-$episodeId", ExistingWorkPolicy.KEEP, req)
+    }
+
+    /** Spec 09 étape 3 : initialisation de la bibliothèque d'un podcast (acceptée par l'utilisateur). */
+    suspend fun enqueueBootstrap(podcastId: Long) {
+        val s = settings.current()
+        val req = OneTimeWorkRequestBuilder<AdBootstrapWorker>()
+            .setInputData(workDataOf(AdBootstrapWorker.KEY_PODCAST to podcastId))
+            .setConstraints(
+                Constraints.Builder()
+                    .setRequiredNetworkType(if (s.compareOnMobileData) NetworkType.CONNECTED else NetworkType.UNMETERED)
+                    .setRequiresStorageNotLow(true).build()
+            )
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 1, TimeUnit.MINUTES)
+            .build()
+        wm.enqueueUniqueWork("adbootstrap-$podcastId", ExistingWorkPolicy.KEEP, req)
+    }
+
     companion object {
+        const val KEEP_PER_PODCAST = 2
         const val TAG = "download"
         fun workName(id: Long) = "download-$id"
     }

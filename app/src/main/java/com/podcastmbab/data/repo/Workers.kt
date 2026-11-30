@@ -91,6 +91,8 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
             if (!part.renameTo(target)) throw IOException("Renommage impossible")
             File(dir, "$id.url").delete()
             dao.updateDownload(id, DownloadState.DONE, 100, target.absolutePath)
+            // Spec 09 : analyse des pubs (empreinte, comparaison, bibliothèque).
+            runCatching { container.downloads.enqueueAnalysis(id) }
             // Les chapitres ID3 sont maintenant lisibles localement.
             dao.get(id)?.let { container.chapters.ensureChapters(it) }
             Result.success()
@@ -147,5 +149,68 @@ class RefreshWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
         newEpisodes.filter { it.podcastId in autoPodcasts }.forEach { c.downloads.enqueue(it.id) }
         c.downloads.cleanupPlayed()
         return Result.success()
+    }
+}
+
+/** Spec 09 — analyse des pubs d'un épisode téléchargé. */
+class AdAnalysisWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
+    override suspend fun doWork(): Result {
+        val c = (applicationContext as PodcastMbabApp).container
+        val id = inputData.getLong(KEY_EPISODE, -1)
+        return try {
+            c.ads.analyze(id, allowCompare = true) { c.player.state.value.episodeId }
+            Result.success()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (runAttemptCount < 2) Result.retry() else Result.failure()
+        }
+    }
+
+    companion object { const val KEY_EPISODE = "episodeId" }
+}
+
+/**
+ * Spec 09 étape 3 — initialisation de la bibliothèque à l'abonnement (si acceptée) : télécharge les
+ * [EPISODES] derniers épisodes en corbeille d'analyse, enregistre leurs empreintes et cherche les blocs communs.
+ */
+class AdBootstrapWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
+    override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+        val c = (applicationContext as PodcastMbabApp).container
+        val podcastId = inputData.getLong(KEY_PODCAST, -1)
+        val dao = c.db.episodeDao()
+        val recent = dao.getRecent(podcastId, EPISODES).reversed() // du plus ancien au plus récent
+        val s = c.settings.current()
+        try {
+            for (e in recent) {
+                if (isStopped) return@withContext Result.failure()
+                if (c.ads.framesFile(e.id).exists()) continue
+                val existing = (e.localPath ?: e.analysisPath)?.let(::File)?.takeIf { it.exists() }
+                val file = existing ?: run {
+                    val dest = File(c.downloads.analysisDir, "${e.id}.mp3")
+                    val part = File(dest.path + ".part")
+                    Http.client.newCall(Request.Builder().url(s.audioUrl(e.audioUrl)).build()).execute().use { resp ->
+                        if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
+                        resp.body!!.byteStream().use { inp -> part.outputStream().use { inp.copyTo(it, 1 shl 16) } }
+                    }
+                    part.renameTo(dest)
+                    dest
+                }
+                com.podcastmbab.ads.Mp3Frames.parse(file).save(c.ads.framesFile(e.id))
+                if (existing == null) c.downloads.keepForAnalysis(e.id, podcastId, file)
+            }
+            // Comparaisons entre épisodes, du plus récent au plus ancien (extraits pris dans les fichiers gardés).
+            for (e in recent.reversed()) c.ads.analyze(e.id, allowCompare = false) { c.player.state.value.episodeId }
+            Result.success()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (runAttemptCount < 2) Result.retry() else Result.failure()
+        }
+    }
+
+    companion object {
+        const val KEY_PODCAST = "podcastId"
+        const val EPISODES = 3
     }
 }

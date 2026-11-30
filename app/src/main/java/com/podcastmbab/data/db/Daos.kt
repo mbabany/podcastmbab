@@ -31,6 +31,13 @@ interface PodcastDao {
     @Query("SELECT podcastId AS podcastId, COUNT(*) AS count FROM episode WHERE isNew = 1 GROUP BY podcastId")
     fun observeNewCounts(): Flow<List<NewCount>>
 
+    /** Spec 09 étape 3 : podcasts pour lesquels l'analyse des pubs n'a pas encore été proposée. */
+    @Query("SELECT * FROM podcast WHERE adInitState = 0 ORDER BY subscribedAt DESC")
+    fun observePendingAdInit(): Flow<List<PodcastEntity>>
+
+    @Query("UPDATE podcast SET adInitState = :state WHERE id = :id")
+    suspend fun setAdInit(id: Long, state: Int)
+
     @Query("SELECT feedUrl FROM podcast")
     fun observeFeedUrls(): Flow<List<String>>
 
@@ -112,6 +119,27 @@ interface EpisodeDao {
         audioUrl: String, chaptersUrl: String?, imageUrl: String?,
     )
 
+    @Query("SELECT * FROM episode WHERE localPath IS NOT NULL AND adAnalysis = 'NONE'")
+    suspend fun getDownloadedNotAnalyzed(): List<EpisodeEntity>
+
+    @Query("UPDATE episode SET adAnalysis = :state WHERE id = :id")
+    suspend fun setAdAnalysis(id: Long, state: AdAnalysisState)
+
+    @Query("UPDATE episode SET analysisPath = :path, analysisKeptAt = :keptAt WHERE id = :id")
+    suspend fun setAnalysisPath(id: Long, path: String?, keptAt: Long)
+
+    @Query("SELECT * FROM episode WHERE analysisPath IS NOT NULL AND podcastId = :podcastId ORDER BY analysisKeptAt DESC")
+    suspend fun getAnalysisKept(podcastId: Long): List<EpisodeEntity>
+
+    @Query("SELECT * FROM episode WHERE analysisPath IS NOT NULL")
+    suspend fun getAllAnalysisKept(): List<EpisodeEntity>
+
+    @Query("SELECT * FROM episode WHERE analysisPath IS NOT NULL")
+    fun observeAllAnalysisKept(): Flow<List<EpisodeEntity>>
+
+    @Query("SELECT * FROM episode WHERE podcastId = :podcastId ORDER BY pubDate DESC LIMIT :limit")
+    suspend fun getRecent(podcastId: Long, limit: Int): List<EpisodeEntity>
+
     @Query("UPDATE episode SET isNew = 0 WHERE podcastId = :podcastId AND isNew = 1")
     suspend fun clearNew(podcastId: Long)
 
@@ -153,4 +181,67 @@ interface ChapterDao {
         deleteFor(episodeId)
         insertAll(chapters)
     }
+}
+
+@Dao
+interface AdDao {
+    // ---- Segments
+    @Query("SELECT * FROM ad_segment WHERE episodeId = :episodeId ORDER BY startMs")
+    fun observeSegments(episodeId: Long): Flow<List<AdSegmentEntity>>
+
+    @Query("SELECT * FROM ad_segment WHERE episodeId = :episodeId ORDER BY startMs")
+    suspend fun getSegments(episodeId: Long): List<AdSegmentEntity>
+
+    @Insert
+    suspend fun insertSegments(segments: List<AdSegmentEntity>)
+
+    @Query("DELETE FROM ad_segment WHERE episodeId = :episodeId AND source = :source")
+    suspend fun deleteSegments(episodeId: Long, source: AdSource)
+
+    @Query("DELETE FROM ad_segment WHERE id = :id")
+    suspend fun deleteSegment(id: Long)
+
+    @Query("UPDATE ad_segment SET enabled = :enabled WHERE id = :id")
+    suspend fun setSegmentEnabled(id: Long, enabled: Boolean)
+
+    /** Confirmation d'une empreinte : tous ses segments suivent (saut auto si pub, désactivés si générique). */
+    @Query("UPDATE ad_segment SET confidence = :confidence, enabled = :enabled WHERE fingerprintId = :fingerprintId")
+    suspend fun updateForFingerprint(fingerprintId: Long, confidence: Float, enabled: Boolean)
+
+    @Transaction
+    suspend fun replaceSegments(episodeId: Long, source: AdSource, segments: List<AdSegmentEntity>) {
+        deleteSegments(episodeId, source)
+        if (segments.isNotEmpty()) insertSegments(segments)
+    }
+
+    // ---- Bibliothèque d'empreintes
+    @Query("SELECT * FROM ad_fingerprint")
+    suspend fun getFingerprints(): List<AdFingerprintEntity>
+
+    @Query("SELECT * FROM ad_fingerprint ORDER BY CASE status WHEN 'UNKNOWN' THEN 0 WHEN 'AD' THEN 1 ELSE 2 END, lastSeenAt DESC")
+    fun observeFingerprints(): Flow<List<AdFingerprintEntity>>
+
+    @Query("SELECT COUNT(*) FROM ad_fingerprint WHERE status = 'UNKNOWN'")
+    fun observeUnknownCount(): Flow<Int>
+
+    @Insert
+    suspend fun insertFingerprint(fp: AdFingerprintEntity): Long
+
+    @Query("UPDATE ad_fingerprint SET occurrences = occurrences + 1, lastSeenAt = :now WHERE id = :id")
+    suspend fun bumpFingerprint(id: Long, now: Long = System.currentTimeMillis())
+
+    @Query("UPDATE ad_fingerprint SET status = :status WHERE id = :id")
+    suspend fun setFingerprintStatus(id: Long, status: FingerprintStatus)
+
+    @Query("UPDATE ad_fingerprint SET clipPath = :clipPath WHERE id = :id")
+    suspend fun setClip(id: Long, clipPath: String?)
+
+    @Query("DELETE FROM ad_fingerprint WHERE id = :id")
+    suspend fun deleteFingerprint(id: Long)
+
+    @Query("DELETE FROM ad_fingerprint")
+    suspend fun deleteAllFingerprints()
+
+    @Query("DELETE FROM ad_segment WHERE source = 'FINGERPRINT'")
+    suspend fun deleteAllFingerprintSegments()
 }

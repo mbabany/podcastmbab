@@ -32,7 +32,7 @@ import kotlinx.coroutines.launch
 
 /** Spec 07 — réglages globaux. */
 @Composable
-fun SettingsScreen(container: AppContainer) {
+fun SettingsScreen(container: AppContainer, onOpenAdLibrary: () -> Unit = {}) {
     val s by remember { container.settings.settings }.collectAsStateWithLifecycle(Settings())
     fun update(t: (Settings) -> Settings) { container.appScope.launch { container.settings.update(t) } }
 
@@ -88,12 +88,38 @@ fun SettingsScreen(container: AppContainer) {
             "Va directement chez l'hébergeur sans passer par Podtrac, Podsights, Chartable…",
             s.skipTrackingPrefixes,
         ) { v -> update { it.copy(skipTrackingPrefixes = v) } }
-        Text(
-            "À venir : comparaison de deux téléchargements et bibliothèque d'empreintes de pubs (Megaphone, Art19…), " +
-                "puis détection des pubs enregistrées dans l'émission.",
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(16.dp),
-        )
+        SwitchRow(
+            "Comparer avec un second téléchargement",
+            "Pour les hébergeurs à pubs dynamiques (Megaphone, Art19…) : les zones différentes sont des pubs.",
+            s.compareSecondDownload,
+        ) { v -> update { it.copy(compareSecondDownload = v) } }
+        SwitchRow(
+            "Autoriser en données mobiles",
+            "Second téléchargement et analyse à l'abonnement aussi en 4G/5G.",
+            s.compareOnMobileData,
+        ) { v -> update { it.copy(compareOnMobileData = v) } }
+        SwitchRow(
+            "Garder pour l'analyse",
+            "Les 2 derniers épisodes supprimés de chaque podcast restent cachés pour reconnaître les pubs qui reviennent.",
+            s.keepForAnalysis,
+        ) { v -> update { it.copy(keepForAnalysis = v) } }
+        SwitchRow("Sauter les chapitres « pub »", "Chapitres intitulés pub, sponsor, ad…", s.skipAdChapters) { v -> update { it.copy(skipAdChapters = v) } }
+        SwitchRow("Son au saut d'une pub", "Petit bip discret quand une pub est sautée.", s.adSkipSound) { v -> update { it.copy(adSkipSound = v) } }
+        val unknown by remember { container.db.adDao().observeUnknownCount() }.collectAsStateWithLifecycle(0)
+        Row(
+            Modifier.fillMaxWidth().clickable(onClick = onOpenAdLibrary).padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Bibliothèque de pubs", style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    if (unknown > 0) "$unknown bloc(s) à confirmer : pub ou générique ?" else "Pubs et génériques reconnus, corbeille d'analyse",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (unknown > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Text("›", style = MaterialTheme.typography.titleLarge)
+        }
     }
 }
 

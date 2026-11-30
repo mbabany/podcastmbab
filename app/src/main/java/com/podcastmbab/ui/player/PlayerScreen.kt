@@ -5,6 +5,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,6 +31,7 @@ import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -97,6 +99,10 @@ fun PlayerScreen(container: AppContainer, state: PlayerUiState, onBack: () -> Un
     val id = state.episodeId
     val ewp by remember(id) { if (id != null) container.podcasts.observeEpisode(id) else flowOf(null) }.collectAsStateWithLifecycle(null)
     val chapters by remember(id) { if (id != null) container.chapters.observe(id) else flowOf(emptyList()) }.collectAsStateWithLifecycle(emptyList())
+    // Spec 09 — segments de pub, pub probable sous la tête de lecture, marquage manuel
+    val segments by remember(id) { if (id != null) container.db.adDao().observeSegments(id) else flowOf(emptyList()) }.collectAsStateWithLifecycle(emptyList())
+    val adOffer by container.playback.adOffer.collectAsStateWithLifecycle()
+    var markStart by remember(id) { mutableStateOf<Long?>(null) }
     val settings by remember { container.settings.settings }.collectAsStateWithLifecycle(Settings())
     val sleep by container.playback.sleepTimer.collectAsStateWithLifecycle()
 
@@ -154,9 +160,12 @@ fun PlayerScreen(container: AppContainer, state: PlayerUiState, onBack: () -> Un
         }
         Spacer(Modifier.height(16.dp))
 
+        val settingsNow = settings
+        val isLocal = e.localPath != null
         SeekBar(
             positionMs = state.positionMs, durationMs = duration, bufferedMs = state.bufferedMs,
             chapters = chapters, onSeek = container.player::seekTo,
+            ads = segments.filter { it.enabled }.mapNotNull { s -> adZoneFor(s, settingsNow, isLocal) },
         )
         Row(Modifier.fillMaxWidth()) {
             Text(Format.clock(state.positionMs), style = MaterialTheme.typography.labelMedium)
@@ -164,6 +173,29 @@ fun PlayerScreen(container: AppContainer, state: PlayerUiState, onBack: () -> Un
             Text(Format.remaining(state.positionMs, duration, state.speed), style = MaterialTheme.typography.labelMedium)
         }
         Spacer(Modifier.height(12.dp))
+
+        // Pub probable (à confirmer) sous la tête de lecture
+        val offerSeg = adOffer?.let { o -> segments.firstOrNull { it.id == o.id } }
+        if (adOffer != null && offerSeg != null) {
+            val o = adOffer!!
+            androidx.compose.material3.Card(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+                Column(Modifier.padding(12.dp)) {
+                    Text("Pub probable · ${Format.clock(o.endMs - o.startMs)}", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "Bloc identique dans plusieurs épisodes. Ta réponse s'applique à tous les épisodes.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        TextButton(onClick = { container.player.seekTo(o.endMs) }) { Text("Passer") }
+                        TextButton(onClick = {
+                            container.appScope.launch { o.fingerprintId?.let { container.ads.confirm(it, isAd = true) } }
+                            container.player.seekTo(o.endMs)
+                        }) { Text("C'est une pub") }
+                        TextButton(onClick = { container.appScope.launch { container.ads.keepSegment(offerSeg) } }) { Text("Garder") }
+                    }
+                }
+            }
+        }
 
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
             IconButton(enabled = starts.isNotEmpty(), onClick = {
@@ -183,7 +215,10 @@ fun PlayerScreen(container: AppContainer, state: PlayerUiState, onBack: () -> Un
         }
         Spacer(Modifier.height(16.dp))
 
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(androidx.compose.foundation.rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+        ) {
             AssistChip(onClick = { showSpeed = true }, label = { Text(Format.speed(state.speed)) }, leadingIcon = { Icon(Icons.Filled.Speed, null) })
             AssistChip(
                 onClick = { showBoost = true },
@@ -193,6 +228,25 @@ fun PlayerScreen(container: AppContainer, state: PlayerUiState, onBack: () -> Un
             if (chapters.isNotEmpty()) AssistChip(
                 onClick = { showChapters = true }, label = { Text("Chapitres") },
                 leadingIcon = { Icon(Icons.AutoMirrored.Filled.List, null) },
+            )
+            // Marquage manuel d'une pub : « Pub » au début, « Fin » à la fin (spec 09)
+            AssistChip(
+                onClick = {
+                    val start = markStart
+                    val pos = state.positionMs
+                    if (start == null) markStart = pos
+                    else {
+                        markStart = null
+                        if (pos > start + 3_000) container.appScope.launch {
+                            container.db.adDao().insertSegments(
+                                listOf(com.podcastmbab.data.db.AdSegmentEntity(episodeId = e.id, startMs = start, endMs = pos, source = com.podcastmbab.data.db.AdSource.MANUAL))
+                            )
+                            runCatching { container.ads.learnManual(e.id, start, pos) }
+                        }
+                    }
+                },
+                label = { Text(markStart?.let { "Fin pub (${Format.clock(state.positionMs - it)})" } ?: "Pub") },
+                leadingIcon = { Icon(Icons.Filled.Flag, null) },
             )
             Box {
                 AssistChip(
@@ -256,9 +310,26 @@ private fun SkipButton(seconds: Int, forward: Boolean, onClick: () -> Unit) {
     }
 }
 
-/** Barre de progression avec repères de chapitres (spec 06) et zone de pub (spec 09, plus tard). */
+/** Zone de pub affichée sur la barre : [auto] = sautée automatiquement, sinon à confirmer. */
+data class AdZoneUi(val startMs: Long, val endMs: Long, val auto: Boolean)
+
+/** Même règle que le service : segments « comparaison / empreinte » valables seulement pour le fichier téléchargé. */
+fun adZoneFor(s: com.podcastmbab.data.db.AdSegmentEntity, settings: Settings, isLocal: Boolean): AdZoneUi? {
+    val auto = when (s.source) {
+        com.podcastmbab.data.db.AdSource.CHAPTER -> if (settings.skipAdChapters) true else return null
+        com.podcastmbab.data.db.AdSource.MANUAL -> true
+        com.podcastmbab.data.db.AdSource.DAI, com.podcastmbab.data.db.AdSource.FINGERPRINT -> if (!isLocal) return null else s.confidence >= 0.8f
+        else -> false
+    }
+    return AdZoneUi(s.startMs, s.endMs, auto)
+}
+
+/** Barre de progression avec repères de chapitres (spec 06) et zones de pub (spec 09). */
 @Composable
-fun SeekBar(positionMs: Long, durationMs: Long, bufferedMs: Long, chapters: List<ChapterEntity>, onSeek: (Long) -> Unit) {
+fun SeekBar(
+    positionMs: Long, durationMs: Long, bufferedMs: Long, chapters: List<ChapterEntity>, onSeek: (Long) -> Unit,
+    ads: List<AdZoneUi> = emptyList(),
+) {
     var dragFraction by remember { mutableStateOf<Float?>(null) }
     val primary = MaterialTheme.colorScheme.primary
     val track = MaterialTheme.colorScheme.surfaceVariant
@@ -288,16 +359,16 @@ fun SeekBar(positionMs: Long, durationMs: Long, bufferedMs: Long, chapters: List
         drawLine(track, Offset(0f, cy), Offset(size.width, cy), strokeWidth = h)
         if (durationMs > 0) {
             drawLine(buffered, Offset(0f, cy), Offset(size.width * (bufferedMs.toFloat() / durationMs).coerceIn(0f, 1f), cy), strokeWidth = h)
-            // Chapitres « pub » colorés
-            chapters.filter { it.isAd }.forEach { c ->
-                drawLine(
-                    AdSegmentColor,
-                    Offset(size.width * c.startMs / durationMs, cy), Offset(size.width * (c.endMs.coerceAtMost(durationMs)) / durationMs, cy),
-                    strokeWidth = h,
-                )
-            }
         }
         drawLine(primary, Offset(0f, cy), Offset(size.width * fraction, cy), strokeWidth = h)
+        // Zones de pub : orange plein = sautée, orange pâle = à confirmer
+        if (durationMs > 0) ads.forEach { z ->
+            drawLine(
+                if (z.auto) AdSegmentColor else AdSegmentColor.copy(alpha = 0.4f),
+                Offset(size.width * z.startMs / durationMs, cy), Offset(size.width * z.endMs.coerceAtMost(durationMs) / durationMs, cy),
+                strokeWidth = h * 1.6f,
+            )
+        }
         if (durationMs > 0) chapters.drop(1).forEach { c ->
             val x = size.width * c.startMs / durationMs
             drawLine(tick, Offset(x, cy - 6.dp.toPx()), Offset(x, cy + 6.dp.toPx()), strokeWidth = 1.5.dp.toPx())

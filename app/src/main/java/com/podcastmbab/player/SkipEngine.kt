@@ -61,6 +61,48 @@ object SkipEngine {
         return if (durationMs > 0) target.coerceIn(0, durationMs) else target.coerceAtLeast(0)
     }
 
+    // ---------------------------------------------------------------- Pubs (spec 09)
+
+    /** Segment de pub prêt pour le moteur : [auto] = saut automatique, sinon « à confirmer ». */
+    data class AdSpan(val id: Long, val startMs: Long, val endMs: Long, val auto: Boolean, val fingerprintId: Long? = null)
+
+    /**
+     * Fusionne les segments de même nature séparés de moins de [gapMs] (spec 09 : < 2 s), triés par début.
+     * Un segment automatique l'emporte sur un segment à confirmer qui le chevauche.
+     */
+    fun mergeAds(spans: List<AdSpan>, gapMs: Long = 2_000): List<AdSpan> {
+        val out = ArrayList<AdSpan>()
+        for (s in spans.sortedWith(compareBy({ it.startMs }, { !it.auto }))) {
+            val last = out.lastOrNull()
+            if (last != null && last.auto == s.auto && s.startMs <= last.endMs + gapMs) {
+                out[out.size - 1] = last.copy(endMs = maxOf(last.endMs, s.endMs))
+            } else if (last != null && last.auto && !s.auto && s.endMs <= last.endMs) {
+                continue // déjà couvert par un saut automatique
+            } else out += s
+        }
+        return out
+    }
+
+    sealed interface AdAction {
+        data class Skip(val span: AdSpan) : AdAction
+        data class Offer(val span: AdSpan) : AdAction
+        data object None : AdAction
+    }
+
+    /**
+     * Que faire à [positionMs] ? Un segment déjà traité dans la session ([handled] : sauté, annulé, ou dans
+     * lequel l'utilisateur s'est placé lui-même) n'est plus sauté. On ne saute pas dans les 500 dernières ms.
+     */
+    fun adAction(positionMs: Long, spans: List<AdSpan>, handled: Set<Long>): AdAction {
+        val s = spans.firstOrNull { positionMs >= it.startMs && positionMs < it.endMs - 500 } ?: return AdAction.None
+        if (s.id in handled) return AdAction.None
+        return if (s.auto) AdAction.Skip(s) else AdAction.Offer(s)
+    }
+
+    /** Segment contenant [positionMs] (pour marquer « traité » un segment où l'utilisateur s'est placé). */
+    fun spanAt(positionMs: Long, spans: List<AdSpan>): AdSpan? =
+        spans.firstOrNull { positionMs >= it.startMs && positionMs < it.endMs }
+
     const val COMPLETED_THRESHOLD_MS = 30_000L
     const val RESUME_REWIND_AFTER_MS = 5 * 60_000L
     const val USER_SEEK_GRACE_MS = 2_000L

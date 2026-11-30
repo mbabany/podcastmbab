@@ -91,7 +91,16 @@ fun DownloadsScreen(container: AppContainer, playerState: PlayerUiState, onOpenE
                 )
             }
         }
-        item { Spacer(Modifier.height(16.dp)) }
+        item {
+            val kept by remember { container.db.episodeDao().observeAllAnalysisKept() }.collectAsStateWithLifecycle(emptyList())
+            if (kept.isNotEmpty()) Text(
+                "Corbeille d'analyse : ${kept.size} fichier(s), ${Formatter.formatShortFileSize(ctx, kept.sumOf { e -> e.analysisPath?.let { File(it).length() } ?: 0L })}" +
+                    " — gardés pour reconnaître les pubs. Réglages › Bibliothèque de pubs pour les supprimer définitivement.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(16.dp),
+            )
+            Spacer(Modifier.height(16.dp))
+        }
     }
 
     if (confirmDeleteAll) AlertDialog(

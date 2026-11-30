@@ -15,6 +15,12 @@ class PodcastMbabApp : Application() {
         CrashReporter.install(this)
         container = AppContainer(this)
         MainScope().launch {
+            // Spec 09 : épisodes téléchargés avant la v0.5, jamais analysés.
+            runCatching {
+                container.db.episodeDao().getDownloadedNotAnalyzed().forEach { container.downloads.enqueueAnalysis(it.id) }
+            }
+        }
+        MainScope().launch {
             container.settings.settings.map { it.refreshIntervalH }.distinctUntilChanged().collect {
                 runCatching { container.downloads.schedulePeriodicRefresh(it) }
             }

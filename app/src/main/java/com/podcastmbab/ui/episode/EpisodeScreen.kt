@@ -139,6 +139,8 @@ fun EpisodeScreen(
                 ChapterList(chapters, current, onSelect = { playAt(it.startMs) })
             }
 
+            AdsSection(container, e, playAt)
+
             HorizontalDivider(Modifier.padding(vertical = 12.dp))
             HtmlText(e.description, onTimestamp = playAt)
             Spacer(Modifier.height(24.dp))
@@ -148,3 +150,70 @@ fun EpisodeScreen(
 
 fun currentChapterIndex(chapters: List<ChapterEntity>, positionMs: Long): Int =
     ChapterUtils.indexAt(chapters.map { it.startMs }, positionMs)
+
+/**
+ * Spec 09 — pubs détectées : état de l'analyse et, pour chaque pub, « Écouter » (lecture sans saut :
+ * se placer soi-même dans une pub ne la fait pas sauter) et « Garder » (ce n'est pas une pub à sauter).
+ */
+@Composable
+private fun AdsSection(container: AppContainer, e: com.podcastmbab.data.db.EpisodeEntity, playAt: (Long) -> Unit) {
+    val segments by remember(e.id) { container.db.adDao().observeSegments(e.id) }.collectAsStateWithLifecycle(emptyList())
+    val settings by remember { container.settings.settings }.collectAsStateWithLifecycle(com.podcastmbab.data.repo.Settings())
+    val isLocal = e.localPath != null
+    val status = when (e.adAnalysis) {
+        com.podcastmbab.data.db.AdAnalysisState.PENDING -> "Analyse des pubs en attente (réseau)…"
+        com.podcastmbab.data.db.AdAnalysisState.RUNNING -> "Analyse des pubs en cours…"
+        com.podcastmbab.data.db.AdAnalysisState.FAILED -> "Analyse des pubs impossible pour l'instant."
+        else -> null
+    }
+    if (segments.isEmpty() && status == null) return
+    HorizontalDivider(Modifier.padding(vertical = 12.dp))
+    val active = segments.filter { it.enabled }.mapNotNull { s -> com.podcastmbab.ui.player.adZoneFor(s, settings, isLocal)?.let { s to it } }
+    val skipped = active.filter { it.second.auto }.sumOf { it.first.durationMs }
+    Text("Pubs", style = MaterialTheme.typography.titleMedium)
+    status?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+    if (segments.isNotEmpty()) Text(
+        "${active.count { it.second.auto }} sautée(s), ${Format.minutes(skipped)}" +
+            (if (!isLocal && segments.any { it.source == com.podcastmbab.data.db.AdSource.DAI || it.source == com.podcastmbab.data.db.AdSource.FINGERPRINT })
+                " · certaines ne s'appliquent qu'à l'épisode téléchargé" else ""),
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    for (s in segments) {
+        val zone = if (s.enabled) com.podcastmbab.ui.player.adZoneFor(s, settings, isLocal) else null
+        val label = when (s.source) {
+            com.podcastmbab.data.db.AdSource.DAI -> "insérée"
+            com.podcastmbab.data.db.AdSource.FINGERPRINT -> if (s.confidence >= 0.8f) "connue" else "probable"
+            com.podcastmbab.data.db.AdSource.CHAPTER -> "chapitre"
+            com.podcastmbab.data.db.AdSource.MANUAL -> "marquée"
+            else -> "détectée"
+        }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "${Format.clock(s.startMs)} → ${Format.clock(s.endMs)} · ${Format.clock(s.durationMs)}",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Text(
+                    label + when {
+                        !s.enabled -> " · gardée"
+                        zone == null -> " · inactive"
+                        zone.auto -> " · sautée"
+                        else -> " · à confirmer"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (s.enabled) com.podcastmbab.ui.theme.AdSegmentColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            androidx.compose.material3.TextButton(onClick = { playAt(s.startMs) }) { Text("Écouter") }
+            if (s.enabled) androidx.compose.material3.TextButton(onClick = {
+                container.appScope.launch { container.ads.keepSegment(s) }
+            }) { Text("Garder") } else androidx.compose.material3.TextButton(onClick = {
+                container.appScope.launch {
+                    val fp = s.fingerprintId
+                    if (fp != null && s.source != com.podcastmbab.data.db.AdSource.MANUAL) container.ads.confirm(fp, isAd = true)
+                    else container.db.adDao().setSegmentEnabled(s.id, true)
+                }
+            }) { Text("Sauter") }
+        }
+    }
+}

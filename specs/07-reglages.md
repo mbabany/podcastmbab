@@ -21,7 +21,11 @@ Centraliser tous les réglages ; certains peuvent être surchargés par podcast.
 | `refreshIntervalH` | Fréquence de rafraîchissement | 1/3/6/12/24/48 h | 24 |
 | `stripInsertedAds` | Version sans pubs insérées (Simplecast) | bool | true |
 | `skipTrackingPrefixes` | Contourner les intermédiaires de mesure | bool | true |
-| `skipAdChapters` | Sauter les chapitres « pub » (P3) | bool | true |
+| `compareSecondDownload` | Comparer avec un second téléchargement | bool | true |
+| `compareOnMobileData` | Autoriser en données mobiles (comparaison, analyse à l'abonnement) | bool | true |
+| `keepForAnalysis` | Garder les 2 derniers épisodes supprimés par podcast pour l'analyse | bool | true |
+| `adSkipSound` | Petit son au saut d'une pub | bool | true |
+| `skipAdChapters` | Sauter les chapitres « pub » | bool | true |
 | `skipDetectedAds` | Sauter les pubs détectées (P4) | off / demander / auto | demander |
 | `adDetectionWhen` | Analyse des épisodes (P4) | jamais / en charge + Wi-Fi / toujours | en charge + Wi-Fi |
 | `whisperModel` | Modèle de transcription (P4) | tiny / base | tiny |

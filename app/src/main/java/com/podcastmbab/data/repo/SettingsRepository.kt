@@ -33,6 +33,16 @@ data class Settings(
     val skipTrackingPrefixes: Boolean = true,
     /** Spec 09 : demander la version sans pubs insérées quand l'hébergeur le permet (Simplecast). */
     val stripInsertedAds: Boolean = true,
+    /** Spec 09 étape 2 : second téléchargement pour comparer (hébergeurs à pubs dynamiques). */
+    val compareSecondDownload: Boolean = true,
+    /** Autoriser ce second téléchargement (et l'initialisation) en données mobiles. */
+    val compareOnMobileData: Boolean = true,
+    /** Spec 09 étape 3 : garder les 2 derniers fichiers supprimés par podcast pour l'analyse. */
+    val keepForAnalysis: Boolean = true,
+    /** Sauter les chapitres intitulés « pub », « sponsor »… */
+    val skipAdChapters: Boolean = true,
+    /** Petit son quand une pub est sautée. */
+    val adSkipSound: Boolean = true,
 ) {
     /** URL audio réellement utilisée pour lire / télécharger (l'URL du flux reste intacte en base). */
     fun audioUrl(feedUrl: String): String =
@@ -73,6 +83,11 @@ class SettingsRepository(private val context: Context) {
         val refresh = intPreferencesKey("refreshIntervalH")
         val skipPrefixes = booleanPreferencesKey("skipTrackingPrefixes")
         val stripAds = booleanPreferencesKey("stripInsertedAds")
+        val compare = booleanPreferencesKey("compareSecondDownload")
+        val compareMobile = booleanPreferencesKey("compareOnMobileData")
+        val keepAnalysis = booleanPreferencesKey("keepForAnalysis")
+        val skipAdChapters = booleanPreferencesKey("skipAdChapters")
+        val adSound = booleanPreferencesKey("adSkipSound")
     }
 
     val settings: Flow<Settings> = context.dataStore.data.map { it.toSettings() }
@@ -97,6 +112,11 @@ class SettingsRepository(private val context: Context) {
             refreshIntervalH = this[K.refresh] ?: d.refreshIntervalH,
             skipTrackingPrefixes = this[K.skipPrefixes] ?: d.skipTrackingPrefixes,
             stripInsertedAds = this[K.stripAds] ?: d.stripInsertedAds,
+            compareSecondDownload = this[K.compare] ?: d.compareSecondDownload,
+            compareOnMobileData = this[K.compareMobile] ?: d.compareOnMobileData,
+            keepForAnalysis = this[K.keepAnalysis] ?: d.keepForAnalysis,
+            skipAdChapters = this[K.skipAdChapters] ?: d.skipAdChapters,
+            adSkipSound = this[K.adSound] ?: d.adSkipSound,
         )
     }
 
@@ -118,6 +138,11 @@ class SettingsRepository(private val context: Context) {
             prefs[K.refresh] = s.refreshIntervalH
             prefs[K.skipPrefixes] = s.skipTrackingPrefixes
             prefs[K.stripAds] = s.stripInsertedAds
+            prefs[K.compare] = s.compareSecondDownload
+            prefs[K.compareMobile] = s.compareOnMobileData
+            prefs[K.keepAnalysis] = s.keepForAnalysis
+            prefs[K.skipAdChapters] = s.skipAdChapters
+            prefs[K.adSound] = s.adSkipSound
         }
     }
 }

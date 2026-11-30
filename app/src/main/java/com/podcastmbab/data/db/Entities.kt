@@ -22,7 +22,16 @@ data class PodcastEntity(
     val autoDownload: Boolean = false,
     /** Volume en dB (-15..+15), null = réglage global (spec 05/07). */
     val volumeDbOverride: Int? = null,
-)
+    /** Spec 09 étape 3 : 0 = analyse des pubs jamais proposée, 1 = acceptée, 2 = refusée. */
+    @androidx.room.ColumnInfo(defaultValue = "0")
+    val adInitState: Int = 0,
+) {
+    companion object {
+        const val AD_INIT_PENDING = 0
+        const val AD_INIT_ACCEPTED = 1
+        const val AD_INIT_DECLINED = 2
+    }
+}
 
 enum class DownloadState { NONE, QUEUED, RUNNING, DONE, FAILED }
 
@@ -60,6 +69,13 @@ data class EpisodeEntity(
     /** Présent dans l'onglet Nouveautés (arrivé après l'abonnement, pas encore retiré). Spec 03. */
     @androidx.room.ColumnInfo(defaultValue = "0")
     val inInbox: Boolean = false,
+    /** Corbeille d'analyse : fichier audio gardé caché après suppression (spec 09 étape 3). */
+    val analysisPath: String? = null,
+    @androidx.room.ColumnInfo(defaultValue = "0")
+    val analysisKeptAt: Long = 0,
+    /** État de l'analyse des pubs de cet épisode. */
+    @androidx.room.ColumnInfo(defaultValue = "'NONE'")
+    val adAnalysis: AdAnalysisState = AdAnalysisState.NONE,
 ) {
     val isStarted: Boolean get() = positionMs > 0 && !completed
 }
@@ -86,6 +102,61 @@ data class ChapterEntity(
     val source: ChapterSource,
     val isAd: Boolean = false,
 )
+
+enum class AdAnalysisState { NONE, PENDING, RUNNING, DONE, FAILED }
+
+/** Origine d'un segment de pub (spec 09). */
+enum class AdSource { CHAPTER, MANUAL, DAI, FINGERPRINT, TRANSCRIPT, MODEL }
+
+@Entity(
+    tableName = "ad_segment",
+    foreignKeys = [ForeignKey(
+        entity = EpisodeEntity::class, parentColumns = ["id"], childColumns = ["episodeId"],
+        onDelete = ForeignKey.CASCADE,
+    )],
+    indices = [Index("episodeId"), Index("fingerprintId")],
+)
+data class AdSegmentEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val episodeId: Long,
+    val startMs: Long,
+    val endMs: Long,
+    val source: AdSource,
+    /** 0..1 ; ≥ 0,8 = saut automatique pour DAI / empreinte. */
+    val confidence: Float = 1f,
+    val enabled: Boolean = true,
+    /** Empreinte de la bibliothèque à l'origine du segment, le cas échéant. */
+    val fingerprintId: Long? = null,
+) {
+    val durationMs get() = endMs - startMs
+}
+
+enum class FingerprintStatus { UNKNOWN, AD, JINGLE }
+
+/** Bibliothèque d'empreintes : un bloc audio récurrent (pub ou générique), suite d'empreintes de trames MP3. */
+@Entity(tableName = "ad_fingerprint", indices = [Index("podcastId")])
+data class AdFingerprintEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    /** Podcast où le bloc a été vu en premier (une pub peut ensuite être reconnue ailleurs). */
+    val podcastId: Long?,
+    /** Empreintes de trames, 8 octets chacune (big-endian). */
+    val frames: ByteArray,
+    val frameDurationUs: Int,
+    val status: FingerprintStatus = FingerprintStatus.UNKNOWN,
+    val occurrences: Int = 1,
+    val firstSeenAt: Long = System.currentTimeMillis(),
+    val lastSeenAt: Long = System.currentTimeMillis(),
+    /** Extrait audio pour écouter « pub ou générique ? ». */
+    val clipPath: String? = null,
+    /** Comment le bloc a été trouvé : « dai » (comparaison) ou « shared » (commun à plusieurs épisodes). */
+    val origin: String = "shared",
+) {
+    val frameCount get() = frames.size / 8
+    val durationMs get() = frameCount.toLong() * frameDurationUs / 1000
+
+    override fun equals(other: Any?) = other is AdFingerprintEntity && other.id == id
+    override fun hashCode() = id.hashCode()
+}
 
 /** Données d'un épisode jointes à son podcast (pour les listes et le lecteur). */
 data class EpisodeWithPodcast(

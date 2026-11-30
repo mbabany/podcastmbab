@@ -63,6 +63,7 @@ class PodcastRepository(
         episodes.getForPodcast(podcastId).forEach { e ->
             downloads().cancel(e.id)
             e.localPath?.let { File(it).delete() }
+            e.analysisPath?.let { File(it).delete() } // corbeille d'analyse
         }
         podcasts.delete(podcastId)
     }

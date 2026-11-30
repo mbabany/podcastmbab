@@ -37,6 +37,16 @@ class ChapterRepository(private val db: AppDatabase, private val settings: Setti
             )
         }
         dao.replace(episode.id, chapters)
+        // Spec 09 : les chapitres « pub / sponsor » deviennent des segments de pub (saut selon skipAdChapters).
+        db.adDao().replaceSegments(
+            episode.id, com.podcastmbab.data.db.AdSource.CHAPTER,
+            chapters.filter { it.isAd && it.endMs > it.startMs }.map {
+                com.podcastmbab.data.db.AdSegmentEntity(
+                    episodeId = episode.id, startMs = it.startMs, endMs = it.endMs,
+                    source = com.podcastmbab.data.db.AdSource.CHAPTER,
+                )
+            },
+        )
     }
 
     private suspend fun resolve(e: EpisodeEntity): Pair<ChapterSource, List<ParsedChapter>>? {

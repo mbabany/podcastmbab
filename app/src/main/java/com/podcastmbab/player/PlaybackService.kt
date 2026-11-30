@@ -27,6 +27,8 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.podcastmbab.MainActivity
 import com.podcastmbab.PodcastMbabApp
+import com.podcastmbab.data.db.AdSegmentEntity
+import com.podcastmbab.data.db.AdSource
 import com.podcastmbab.data.db.EpisodeEntity
 import com.podcastmbab.data.db.PodcastEntity
 import com.podcastmbab.data.repo.Settings
@@ -69,6 +71,15 @@ class PlaybackService : MediaSessionService() {
     private var msPlayedSinceUserSeek = Long.MAX_VALUE / 2
     private var outroHandledFor: Long? = null
 
+    // Spec 09 — segments de pub de l'épisode en cours
+    private var rawSegments: List<AdSegmentEntity> = emptyList()
+    private var adSpans: List<SkipEngine.AdSpan> = emptyList()
+    private val adHandled = HashSet<Long>()
+    private var adJob: Job? = null
+    private var ownSeekTarget: Long? = null
+    /** Départ explicite (timestamp, « Écouter » une pub) : la pub qui le contient n'est pas sautée. */
+    private var explicitStartMs: Long? = null
+
     override fun onCreate() {
         super.onCreate()
         exo = ExoPlayer.Builder(this)
@@ -108,6 +119,7 @@ class PlaybackService : MediaSessionService() {
                 val skipsChanged = s.skipBackSec != settings.skipBackSec || s.skipForwardSec != settings.skipForwardSec
                 settings = s
                 if (skipsChanged) session?.setCustomLayout(skipButtons())
+                rebuildAdSpans()
                 updatePauseAtEnd()
                 applySpeed()
                 applyVolume()
@@ -215,12 +227,57 @@ class PlaybackService : MediaSessionService() {
             finishCurrent(ep)
         }
 
+        // Pubs (spec 09)
+        if (exo.playWhenReady) {
+            when (val a = SkipEngine.adAction(pos, adSpans, adHandled)) {
+                is SkipEngine.AdAction.Skip -> {
+                    adHandled += a.span.id
+                    ownSeekTarget = a.span.endMs
+                    exo.seekTo(a.span.endMs)
+                    container.playback.setAdOffer(null)
+                    container.playback.emit(PlayerEvent.AdSkipped(ep.id, a.span.id, a.span.startMs, a.span.endMs))
+                    if (settings.adSkipSound) playSkipSound()
+                }
+                is SkipEngine.AdAction.Offer -> container.playback.setAdOffer(a.span)
+                SkipEngine.AdAction.None -> container.playback.setAdOffer(null)
+            }
+        }
+
         // Minuterie de sommeil
         val timer = container.playback.sleepTimer.value
         if (timer?.endsAtElapsedMs != null && SystemClock.elapsedRealtime() >= timer.endsAtElapsedMs) {
             exo.pause()
             container.playback.setSleepTimer(null)
         }
+    }
+
+    /** Petit bip discret sur le flux média (spec 09). */
+    private fun playSkipSound() {
+        runCatching {
+            val tg = android.media.ToneGenerator(android.media.AudioManager.STREAM_MUSIC, 35)
+            tg.startTone(android.media.ToneGenerator.TONE_PROP_ACK, 160)
+            scope.launch { delay(400); tg.release() }
+        }
+    }
+
+    /**
+     * Segments applicables : ceux issus de la comparaison / des empreintes ne valent que pour le fichier
+     * téléchargé (en streaming, les pubs dynamiques changent à chaque requête).
+     */
+    private fun rebuildAdSpans() {
+        val local = exo.currentMediaItem?.localConfiguration?.uri?.scheme == "file"
+        adSpans = SkipEngine.mergeAds(rawSegments.filter { it.enabled && it.endMs > it.startMs }.mapNotNull { s ->
+            val auto = when (s.source) {
+                AdSource.CHAPTER -> if (settings.skipAdChapters) true else return@mapNotNull null
+                AdSource.MANUAL -> true
+                AdSource.DAI, AdSource.FINGERPRINT -> {
+                    if (!local) return@mapNotNull null
+                    s.confidence >= 0.8f
+                }
+                AdSource.TRANSCRIPT, AdSource.MODEL -> false
+            }
+            SkipEngine.AdSpan(s.id, s.startMs, s.endMs, auto, s.fingerprintId)
+        })
     }
 
     private fun finishCurrent(ep: EpisodeEntity) {
@@ -294,7 +351,20 @@ class PlaybackService : MediaSessionService() {
         outroHandledFor = null
         msPlayedSinceUserSeek = Long.MAX_VALUE / 2
         podcastJob?.cancel()
+        adJob?.cancel()
+        adHandled.clear()
+        rawSegments = emptyList()
+        adSpans = emptyList()
+        container.playback.setAdOffer(null)
         if (id == null) { currentEpisode = null; currentPodcast = null; return }
+        adJob = scope.launch {
+            container.db.adDao().observeSegments(id).collect {
+                rawSegments = it
+                rebuildAdSpans()
+                explicitStartMs?.let { start -> SkipEngine.spanAt(start, adSpans)?.let { s -> adHandled += s.id } }
+                explicitStartMs = null
+            }
+        }
         val needsStart = item.mediaId != resolvedStartFor
         resolvedStartFor = null
         podcastJob = scope.launch {
@@ -359,6 +429,12 @@ class PlaybackService : MediaSessionService() {
             if (reason == Player.DISCONTINUITY_REASON_SEEK) {
                 msPlayedSinceUserSeek = 0
                 lastKnownPositionMs = new.positionMs
+                // Spec 09 : se placer soi-même dans une pub = ne pas la sauter (sauf notre propre saut).
+                val own = ownSeekTarget
+                ownSeekTarget = null
+                if (own == null || kotlin.math.abs(new.positionMs - own) > 1000) {
+                    SkipEngine.spanAt(new.positionMs, adSpans)?.let { adHandled += it.id }
+                }
             }
         }
 
@@ -425,6 +501,7 @@ class PlaybackService : MediaSessionService() {
             var start = if (startPositionMs == C.TIME_UNSET) 0L else startPositionMs
             if (first != null && ewp != null) {
                 val explicit = startPositionMs.takeIf { it != C.TIME_UNSET }
+                explicitStartMs = explicit
                 val d = computeStart(ewp.episode, ewp.podcast, explicit)
                 start = d.positionMs
                 resolvedStartFor = first.mediaId

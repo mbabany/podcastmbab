@@ -23,6 +23,7 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
@@ -60,6 +61,7 @@ object Routes {
     const val DOWNLOADS = "downloads"
     const val SETTINGS = "settings"
     const val PLAYER = "player"
+    const val AD_LIBRARY = "adlibrary"
     fun podcast(id: Long) = "podcast/$id"
     fun podcastSettings(id: Long) = "podcast/$id/settings"
     fun episode(id: Long) = "episode/$id"
@@ -97,6 +99,14 @@ fun PodcastMbabRoot(container: AppContainer) {
                     if (r == SnackbarResult.ActionPerformed) container.player.seekTo(e.fromMs)
                 }
                 is PlayerEvent.OutroSkipped -> snackbar.showSnackbar("Fin d'épisode sautée", duration = SnackbarDuration.Short)
+                is PlayerEvent.AdSkipped -> {
+                    // Spec 09 : « Annuler » ramène au début de la pub, qui ne sera plus sautée dans cette écoute.
+                    val r = snackbar.showSnackbar(
+                        "Pub sautée (${Format.clock(e.toMs - e.startMs)})", actionLabel = "Annuler",
+                        duration = SnackbarDuration.Short,
+                    )
+                    if (r == SnackbarResult.ActionPerformed) container.player.seekTo(e.startMs)
+                }
                 is PlayerEvent.Error -> snackbar.showSnackbar(e.message)
             }
         }
@@ -130,6 +140,10 @@ fun PodcastMbabRoot(container: AppContainer) {
             },
         )
     }
+
+    // Spec 09 étape 3 : proposer l'analyse des pubs pour chaque abonnement (une fois).
+    val pendingInit by remember { container.db.podcastDao().observePendingAdInit() }.collectAsStateWithLifecycle(emptyList())
+    pendingInit.firstOrNull()?.let { p -> AdInitDialog(container, p) }
 
     val showChrome = route != Routes.PLAYER
     Scaffold(
@@ -169,7 +183,8 @@ fun PodcastMbabRoot(container: AppContainer) {
             composable(Routes.SEARCH) {
                 SearchScreen(container, onPreview = { feed, art -> nav.navigate(Routes.preview(feed, art)) }, onOpenPodcast = { nav.navigate(Routes.podcast(it)) })
             }
-            composable(Routes.SETTINGS) { SettingsScreen(container) }
+            composable(Routes.SETTINGS) { SettingsScreen(container, onOpenAdLibrary = { nav.navigate(Routes.AD_LIBRARY) }) }
+            composable(Routes.AD_LIBRARY) { com.podcastmbab.ui.ads.AdLibraryScreen(container, onBack = { nav.popBackStack() }) }
             composable(
                 "preview?feed={feed}&art={art}",
                 arguments = listOf(navArgument("feed") { type = NavType.StringType }, navArgument("art") { type = NavType.StringType; defaultValue = "" }),
@@ -206,4 +221,38 @@ fun PodcastMbabRoot(container: AppContainer) {
             }
         }
     }
+}
+
+/** Spec 09 étape 3 : « Analyser les pubs de ce podcast ? » à l'abonnement. */
+@Composable
+private fun AdInitDialog(container: AppContainer, podcast: com.podcastmbab.data.db.PodcastEntity) {
+    var sizeMb by remember(podcast.id) { androidx.compose.runtime.mutableStateOf<Long?>(null) }
+    LaunchedEffect(podcast.id) {
+        val eps = container.db.episodeDao().getRecent(podcast.id, com.podcastmbab.data.repo.AdBootstrapWorker.EPISODES)
+        // ~128 kbit/s = 16 Ko/s
+        sizeMb = eps.sumOf { it.durationMs } / 1000 * 16 / 1024
+    }
+    fun answer(accept: Boolean) {
+        container.appScope.launch {
+            container.db.podcastDao().setAdInit(
+                podcast.id,
+                if (accept) com.podcastmbab.data.db.PodcastEntity.AD_INIT_ACCEPTED else com.podcastmbab.data.db.PodcastEntity.AD_INIT_DECLINED,
+            )
+            if (accept) container.downloads.enqueueBootstrap(podcast.id)
+        }
+    }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = { },
+        title = { Text("Analyser les pubs de « ${podcast.title} » ?") },
+        text = {
+            Text(
+                "L'app télécharge les ${com.podcastmbab.data.repo.AdBootstrapWorker.EPISODES} derniers épisodes" +
+                    (sizeMb?.let { " (environ $it Mo)" } ?: "") +
+                    " et les compare pour repérer dès maintenant les pubs qui reviennent d'un épisode à l'autre. " +
+                    "Les fichiers vont ensuite dans la corbeille d'analyse (2 au plus)."
+            )
+        },
+        confirmButton = { androidx.compose.material3.TextButton(onClick = { answer(true) }) { Text("Analyser") } },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = { answer(false) }) { Text("Non merci") } },
+    )
 }

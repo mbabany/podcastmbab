@@ -54,4 +54,25 @@ class MigrationTest {
             c.moveToNext(); assertEquals(1, c.getInt(1))
         }
     }
+
+    @Test fun migrate3To4KeepsDataAndCreatesAdTables() {
+        helper.createDatabase("mig4.db", 3).apply {
+            execSQL("INSERT INTO podcast (id, feedUrl, title, author, description, subscribedAt, lastRefreshAt, autoDownload) VALUES (1, 'https://x/feed', 'Pod', '', '', 0, 0, 0)")
+            execSQL(
+                "INSERT INTO episode (id, podcastId, guid, title, description, pubDate, durationMs, audioUrl, positionMs, lastPlayedAt, completed, downloadState, downloadProgress, isNew, inInbox) " +
+                    "VALUES (10, 1, 'a', 'Ep', '', 0, 0, 'https://x/a.mp3', 4242, 0, 0, 'DONE', 100, 0, 1)"
+            )
+            close()
+        }
+        val db = helper.runMigrationsAndValidate("mig4.db", 4, true, AppDatabase.MIGRATION_3_4)
+        db.query("SELECT positionMs, inInbox, adAnalysis, analysisPath FROM episode WHERE id = 10").use { c ->
+            c.moveToFirst()
+            assertEquals(4242L, c.getLong(0)); assertEquals(1, c.getInt(1)); assertEquals("NONE", c.getString(2)); assertEquals(true, c.isNull(3))
+        }
+        db.query("SELECT adInitState FROM podcast WHERE id = 1").use { c -> c.moveToFirst(); assertEquals(0, c.getInt(0)) }
+        db.execSQL("INSERT INTO ad_segment (episodeId, startMs, endMs, source, confidence, enabled) VALUES (10, 0, 1000, 'DAI', 0.9, 1)")
+        db.execSQL("PRAGMA foreign_keys = ON") // activé par Room dans l'app
+        db.execSQL("DELETE FROM episode WHERE id = 10")
+        db.query("SELECT COUNT(*) FROM ad_segment").use { c -> c.moveToFirst(); assertEquals(0, c.getInt(0)) }
+    }
 }

@@ -14,11 +14,17 @@ class Converters {
     @TypeConverter fun toDownload(s: String): DownloadState = DownloadState.valueOf(s)
     @TypeConverter fun fromSource(s: ChapterSource): String = s.name
     @TypeConverter fun toSource(s: String): ChapterSource = ChapterSource.valueOf(s)
+    @TypeConverter fun fromAdSource(s: AdSource): String = s.name
+    @TypeConverter fun toAdSource(s: String): AdSource = AdSource.valueOf(s)
+    @TypeConverter fun fromFpStatus(s: FingerprintStatus): String = s.name
+    @TypeConverter fun toFpStatus(s: String): FingerprintStatus = FingerprintStatus.valueOf(s)
+    @TypeConverter fun fromAnalysis(s: AdAnalysisState): String = s.name
+    @TypeConverter fun toAnalysis(s: String): AdAnalysisState = AdAnalysisState.valueOf(s)
 }
 
 @Database(
-    entities = [PodcastEntity::class, EpisodeEntity::class, ChapterEntity::class],
-    version = 3,
+    entities = [PodcastEntity::class, EpisodeEntity::class, ChapterEntity::class, AdSegmentEntity::class, AdFingerprintEntity::class],
+    version = 4,
     exportSchema = true,
 )
 @TypeConverters(Converters::class)
@@ -26,11 +32,12 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun podcastDao(): PodcastDao
     abstract fun episodeDao(): EpisodeDao
     abstract fun chapterDao(): ChapterDao
+    abstract fun adDao(): AdDao
 
     companion object {
         fun build(context: Context): AppDatabase =
             Room.databaseBuilder(context, AppDatabase::class.java, DB_NAME)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .build()
 
         const val DB_NAME = "podcastmbab.db"
@@ -49,6 +56,32 @@ abstract class AppDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE episode ADD COLUMN inInbox INTEGER NOT NULL DEFAULT 0")
                 // Les épisodes déjà signalés « nouveaux » entrent dans les Nouveautés.
                 db.execSQL("UPDATE episode SET inInbox = 1 WHERE isNew = 1")
+            }
+        }
+
+        /** v4 : segments de pub, bibliothèque d'empreintes, corbeille d'analyse (spec 09). */
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE podcast ADD COLUMN adInitState INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE episode ADD COLUMN analysisPath TEXT")
+                db.execSQL("ALTER TABLE episode ADD COLUMN analysisKeptAt INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE episode ADD COLUMN adAnalysis TEXT NOT NULL DEFAULT 'NONE'")
+                db.execSQL(
+                    """CREATE TABLE IF NOT EXISTS ad_segment (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, episodeId INTEGER NOT NULL,
+                        startMs INTEGER NOT NULL, endMs INTEGER NOT NULL, source TEXT NOT NULL,
+                        confidence REAL NOT NULL, enabled INTEGER NOT NULL, fingerprintId INTEGER,
+                        FOREIGN KEY(episodeId) REFERENCES episode(id) ON UPDATE NO ACTION ON DELETE CASCADE)"""
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_ad_segment_episodeId ON ad_segment (episodeId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_ad_segment_fingerprintId ON ad_segment (fingerprintId)")
+                db.execSQL(
+                    """CREATE TABLE IF NOT EXISTS ad_fingerprint (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, podcastId INTEGER, frames BLOB NOT NULL,
+                        frameDurationUs INTEGER NOT NULL, status TEXT NOT NULL, occurrences INTEGER NOT NULL,
+                        firstSeenAt INTEGER NOT NULL, lastSeenAt INTEGER NOT NULL, clipPath TEXT, origin TEXT NOT NULL)"""
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_ad_fingerprint_podcastId ON ad_fingerprint (podcastId)")
             }
         }
     }
