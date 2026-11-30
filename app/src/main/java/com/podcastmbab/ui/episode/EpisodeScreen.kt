@@ -159,7 +159,7 @@ fun currentChapterIndex(chapters: List<ChapterEntity>, positionMs: Long): Int =
 private fun AdsSection(container: AppContainer, e: com.podcastmbab.data.db.EpisodeEntity, playAt: (Long) -> Unit) {
     val segments by remember(e.id) { container.db.adDao().observeSegments(e.id) }.collectAsStateWithLifecycle(emptyList())
     val settings by remember { container.settings.settings }.collectAsStateWithLifecycle(com.podcastmbab.data.repo.Settings())
-    val isLocal = e.localPath != null
+    val isLocal = e.localPath != null || e.streamPath != null
     val status = when (e.adAnalysis) {
         com.podcastmbab.data.db.AdAnalysisState.PENDING -> "Analyse des pubs en attente (réseau)…"
         com.podcastmbab.data.db.AdAnalysisState.RUNNING -> "Analyse des pubs en cours…"
@@ -175,7 +175,7 @@ private fun AdsSection(container: AppContainer, e: com.podcastmbab.data.db.Episo
     if (segments.isNotEmpty()) Text(
         "${active.count { it.second.auto }} sautée(s), ${Format.minutes(skipped)}" +
             (if (!isLocal && segments.any { it.source == com.podcastmbab.data.db.AdSource.DAI || it.source == com.podcastmbab.data.db.AdSource.FINGERPRINT })
-                " · certaines ne s'appliquent qu'à l'épisode téléchargé" else ""),
+                " · certaines ne s'appliquent qu'en téléchargé ou en streaming analysé" else ""),
         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
     for (s in segments) {

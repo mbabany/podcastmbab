@@ -82,7 +82,13 @@ class PlaybackService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
+        // Spec 09 : URI « pmcache:// » = capture de streaming lue pendant son téléchargement.
+        val upstream = androidx.media3.datasource.DefaultDataSource.Factory(this)
+        val dataSourceFactory = androidx.media3.datasource.DataSource.Factory {
+            SchemeSwitchingDataSource(upstream.createDataSource(), CaptureDataSource(container.streams))
+        }
         exo = ExoPlayer.Builder(this)
+            .setMediaSourceFactory(androidx.media3.exoplayer.source.DefaultMediaSourceFactory(dataSourceFactory))
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(C.USAGE_MEDIA)
@@ -265,7 +271,7 @@ class PlaybackService : MediaSessionService() {
      * téléchargé (en streaming, les pubs dynamiques changent à chaque requête).
      */
     private fun rebuildAdSpans() {
-        val local = exo.currentMediaItem?.localConfiguration?.uri?.scheme == "file"
+        val local = exo.currentMediaItem?.localConfiguration?.uri?.scheme.let { it == "file" || it == StreamCaptures.SCHEME }
         adSpans = SkipEngine.mergeAds(rawSegments.filter { it.enabled && it.endMs > it.startMs }.mapNotNull { s ->
             val auto = when (s.source) {
                 AdSource.CHAPTER -> if (settings.skipAdChapters) true else return@mapNotNull null
@@ -327,7 +333,18 @@ class PlaybackService : MediaSessionService() {
         val id = mediaId.toLongOrNull() ?: return null
         val ewp = episodeDao.getWithPodcast(id) ?: return null
         val ep = ewp.episode
-        val uri = ep.localPath?.let(::File)?.takeIf { it.exists() }?.let(Uri::fromFile) ?: Uri.parse(container.settings.current().audioUrl(ep.audioUrl))
+        val s = container.settings.current()
+        val local = ep.localPath?.let(::File)?.takeIf { it.exists() }
+            ?: ep.streamPath?.takeIf { ep.streamComplete }?.let(::File)?.takeIf { it.exists() }
+        val uri = when {
+            local != null -> Uri.fromFile(local)
+            // Streaming analysé : on fige une version et on la lit pendant sa capture.
+            s.analyzeWhileStreaming -> {
+                container.streams.register(id, s.audioUrl(ep.audioUrl))
+                Uri.parse(container.streams.uriFor(id))
+            }
+            else -> Uri.parse(s.audioUrl(ep.audioUrl))
+        }
         val artwork = (ep.imageUrl ?: ewp.podcast.artworkUrl)?.let(Uri::parse)
         return MediaItem.Builder()
             .setMediaId(mediaId)

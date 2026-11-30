@@ -75,4 +75,20 @@ class MigrationTest {
         db.execSQL("DELETE FROM episode WHERE id = 10")
         db.query("SELECT COUNT(*) FROM ad_segment").use { c -> c.moveToFirst(); assertEquals(0, c.getInt(0)) }
     }
+
+    @Test fun migrate4To5AddsStreamColumns() {
+        helper.createDatabase("mig5.db", 4).apply {
+            execSQL("INSERT INTO podcast (id, feedUrl, title, author, description, subscribedAt, lastRefreshAt, autoDownload, adInitState) VALUES (1, 'https://x/feed', 'Pod', '', '', 0, 0, 0, 1)")
+            execSQL(
+                "INSERT INTO episode (id, podcastId, guid, title, description, pubDate, durationMs, audioUrl, positionMs, lastPlayedAt, completed, downloadState, downloadProgress, isNew, inInbox, analysisKeptAt, adAnalysis) " +
+                    "VALUES (10, 1, 'a', 'Ep', '', 0, 0, 'https://x/a.mp3', 777, 0, 0, 'NONE', 0, 0, 0, 0, 'DONE')"
+            )
+            close()
+        }
+        val db = helper.runMigrationsAndValidate("mig5.db", 5, true, AppDatabase.MIGRATION_4_5)
+        db.query("SELECT positionMs, adAnalysis, streamPath, streamComplete FROM episode WHERE id = 10").use { c ->
+            c.moveToFirst()
+            assertEquals(777L, c.getLong(0)); assertEquals("DONE", c.getString(1)); assertEquals(true, c.isNull(2)); assertEquals(0, c.getInt(3))
+        }
+    }
 }

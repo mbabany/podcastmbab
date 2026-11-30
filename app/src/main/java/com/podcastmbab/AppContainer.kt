@@ -22,6 +22,14 @@ class AppContainer(context: Context) {
     val chapters = ChapterRepository(db, settings)
     val backup = com.podcastmbab.data.repo.BackupRepository(db, settings, podcasts)
     val ads = com.podcastmbab.ads.AdAnalyzer(context, db, settings)
+    /** Spec 09 — streaming analysé : capture de la version jouée, analysée pendant l'écoute. */
+    val streams = com.podcastmbab.player.StreamCaptures(context, db, settings).apply {
+        onProgress = { id, file, complete ->
+            if (complete) ads.analyze(id, allowCompare = ads.compareAllowedNow()) { player.state.value.episodeId }
+            else ads.matchPartial(id, file)
+        }
+        onEvict = { id, file -> downloads.keepStreamForAnalysis(id, file) }
+    }
     val playback = PlaybackBridge()
     val player = PlayerConnection(context)
     /** Portée applicative pour les écritures déclenchées depuis l'UI (survit aux changements d'écran). */

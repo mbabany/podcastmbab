@@ -25,6 +25,7 @@ Centraliser tous les réglages ; certains peuvent être surchargés par podcast.
 | `compareOnMobileData` | Autoriser en données mobiles (comparaison, analyse à l'abonnement) | bool | true |
 | `keepForAnalysis` | Garder les 2 derniers épisodes supprimés par podcast pour l'analyse | bool | true |
 | `adSkipSound` | Petit son au saut d'une pub | bool | true |
+| `analyzeWhileStreaming` | Streaming analysé (capture de l'épisode pendant l'écoute) | bool | true |
 | `skipAdChapters` | Sauter les chapitres « pub » | bool | true |
 | `skipDetectedAds` | Sauter les pubs détectées (P4) | off / demander / auto | demander |
 | `adDetectionWhen` | Analyse des épisodes (P4) | jamais / en charge + Wi-Fi / toujours | en charge + Wi-Fi |

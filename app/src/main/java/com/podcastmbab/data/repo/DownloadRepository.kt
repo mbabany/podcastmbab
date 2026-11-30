@@ -27,6 +27,12 @@ class DownloadRepository(
     val dir: File get() = File(context.filesDir, "episodes").apply { mkdirs() }
 
     suspend fun enqueue(episodeId: Long) {
+        // Spec 09 : un épisode déjà entièrement capturé en streaming devient le téléchargement (pas de second transfert).
+        val captured = File(dir, "$episodeId.mp3")
+        (context.applicationContext as com.podcastmbab.PodcastMbabApp).container.streams.adopt(episodeId, captured)?.let {
+            episodes.updateDownload(episodeId, DownloadState.DONE, 100, it.absolutePath)
+            return
+        }
         val wifiOnly = settings.current().wifiOnlyDownloads
         val req = OneTimeWorkRequestBuilder<DownloadWorker>()
             .setInputData(workDataOf(DownloadWorker.KEY_EPISODE to episodeId))
@@ -81,6 +87,17 @@ class DownloadRepository(
             old.analysisPath?.let { File(it).delete() }
             episodes.setAnalysisPath(old.id, null, 0)
         }
+    }
+
+    /** Capture de streaming évincée : corbeille d'analyse (si active) ou suppression. */
+    suspend fun keepStreamForAnalysis(episodeId: Long, file: File) {
+        val e = episodes.get(episodeId)
+        if (e == null || !settings.current().keepForAnalysis || e.localPath != null) { file.delete(); return }
+        val dest = File(analysisDir, file.name)
+        if (!file.renameTo(dest)) { file.delete(); return }
+        e.analysisPath?.takeIf { it != dest.path }?.let { File(it).delete() }
+        episodes.setAnalysisPath(episodeId, dest.path, System.currentTimeMillis())
+        pruneAnalysis(e.podcastId)
     }
 
     /** Vide la corbeille d'analyse (suppression définitive des fichiers audio ; les empreintes restent). */

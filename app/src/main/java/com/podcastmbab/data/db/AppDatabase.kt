@@ -24,7 +24,7 @@ class Converters {
 
 @Database(
     entities = [PodcastEntity::class, EpisodeEntity::class, ChapterEntity::class, AdSegmentEntity::class, AdFingerprintEntity::class],
-    version = 4,
+    version = 5,
     exportSchema = true,
 )
 @TypeConverters(Converters::class)
@@ -37,7 +37,7 @@ abstract class AppDatabase : RoomDatabase() {
     companion object {
         fun build(context: Context): AppDatabase =
             Room.databaseBuilder(context, AppDatabase::class.java, DB_NAME)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                 .build()
 
         const val DB_NAME = "podcastmbab.db"
@@ -56,6 +56,15 @@ abstract class AppDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE episode ADD COLUMN inInbox INTEGER NOT NULL DEFAULT 0")
                 // Les épisodes déjà signalés « nouveaux » entrent dans les Nouveautés.
                 db.execSQL("UPDATE episode SET inInbox = 1 WHERE isNew = 1")
+            }
+        }
+
+        /** v5 : streaming analysé (fichier capturé pendant l'écoute). */
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE episode ADD COLUMN streamPath TEXT")
+                db.execSQL("ALTER TABLE episode ADD COLUMN streamComplete INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE episode ADD COLUMN streamAt INTEGER NOT NULL DEFAULT 0")
             }
         }
 

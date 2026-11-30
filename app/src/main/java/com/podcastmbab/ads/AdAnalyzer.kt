@@ -46,7 +46,22 @@ class AdAnalyzer(
 
     /** Fichier audio disponible pour l'analyse : téléchargement visible ou corbeille d'analyse. */
     private fun audioFile(e: EpisodeEntity): File? =
-        (e.localPath ?: e.analysisPath)?.let(::File)?.takeIf { it.exists() }
+        (e.localPath ?: e.streamPath?.takeIf { e.streamComplete } ?: e.analysisPath)?.let(::File)?.takeIf { it.exists() }
+
+    /** Comparaison réseau permise maintenant ? (Wi-Fi, ou données mobiles si le réglage l'autorise.) */
+    suspend fun compareAllowedNow(): Boolean {
+        if (settings.current().compareOnMobileData) return true
+        val cm = context.getSystemService(android.net.ConnectivityManager::class.java) ?: return false
+        return !cm.isActiveNetworkMetered
+    }
+
+    /**
+     * Streaming : dès les premières minutes reçues, applique la bibliothèque (pré-roll) sur le début du fichier.
+     * L'analyse complète remplacera ces segments une fois la capture terminée.
+     */
+    suspend fun matchPartial(episodeId: Long, file: File) = withContext(Dispatchers.IO) {
+        runCatching { applyLibrary(episodeId, Mp3Frames.parse(file)) }
+    }
 
     suspend fun analyze(episodeId: Long, allowCompare: Boolean, currentlyPlaying: () -> Long?): Report = mutex.withLock {
         withContext(Dispatchers.IO) {

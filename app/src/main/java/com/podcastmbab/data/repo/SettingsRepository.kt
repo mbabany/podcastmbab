@@ -43,6 +43,8 @@ data class Settings(
     val skipAdChapters: Boolean = true,
     /** Petit son quand une pub est sautée. */
     val adSkipSound: Boolean = true,
+    /** Spec 09 : streaming analysé (l'épisode écouté est capturé en entier et analysé pendant l'écoute). */
+    val analyzeWhileStreaming: Boolean = true,
 ) {
     /** URL audio réellement utilisée pour lire / télécharger (l'URL du flux reste intacte en base). */
     fun audioUrl(feedUrl: String): String =
@@ -88,6 +90,7 @@ class SettingsRepository(private val context: Context) {
         val keepAnalysis = booleanPreferencesKey("keepForAnalysis")
         val skipAdChapters = booleanPreferencesKey("skipAdChapters")
         val adSound = booleanPreferencesKey("adSkipSound")
+        val streamAnalysis = booleanPreferencesKey("analyzeWhileStreaming")
     }
 
     val settings: Flow<Settings> = context.dataStore.data.map { it.toSettings() }
@@ -117,6 +120,7 @@ class SettingsRepository(private val context: Context) {
             keepForAnalysis = this[K.keepAnalysis] ?: d.keepForAnalysis,
             skipAdChapters = this[K.skipAdChapters] ?: d.skipAdChapters,
             adSkipSound = this[K.adSound] ?: d.adSkipSound,
+            analyzeWhileStreaming = this[K.streamAnalysis] ?: d.analyzeWhileStreaming,
         )
     }
 
@@ -143,6 +147,7 @@ class SettingsRepository(private val context: Context) {
             prefs[K.keepAnalysis] = s.keepForAnalysis
             prefs[K.skipAdChapters] = s.skipAdChapters
             prefs[K.adSound] = s.adSkipSound
+            prefs[K.streamAnalysis] = s.analyzeWhileStreaming
         }
     }
 }

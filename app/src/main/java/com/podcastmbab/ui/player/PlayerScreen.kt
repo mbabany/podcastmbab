@@ -161,7 +161,7 @@ fun PlayerScreen(container: AppContainer, state: PlayerUiState, onBack: () -> Un
         Spacer(Modifier.height(16.dp))
 
         val settingsNow = settings
-        val isLocal = e.localPath != null
+        val isLocal = e.localPath != null || e.streamPath != null
         SeekBar(
             positionMs = state.positionMs, durationMs = duration, bufferedMs = state.bufferedMs,
             chapters = chapters, onSeek = container.player::seekTo,

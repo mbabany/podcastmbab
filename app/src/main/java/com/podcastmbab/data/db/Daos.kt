@@ -119,6 +119,12 @@ interface EpisodeDao {
         audioUrl: String, chaptersUrl: String?, imageUrl: String?,
     )
 
+    @Query("UPDATE episode SET streamPath = :path, streamComplete = :complete, streamAt = :at WHERE id = :id")
+    suspend fun setStream(id: Long, path: String?, complete: Boolean, at: Long)
+
+    @Query("SELECT * FROM episode WHERE streamPath IS NOT NULL ORDER BY streamAt DESC")
+    suspend fun getStreamed(): List<EpisodeEntity>
+
     @Query("SELECT * FROM episode WHERE localPath IS NOT NULL AND adAnalysis = 'NONE'")
     suspend fun getDownloadedNotAnalyzed(): List<EpisodeEntity>
 

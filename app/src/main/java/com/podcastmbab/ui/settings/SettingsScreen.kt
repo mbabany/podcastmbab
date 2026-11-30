@@ -94,6 +94,11 @@ fun SettingsScreen(container: AppContainer, onOpenAdLibrary: () -> Unit = {}) {
             s.compareSecondDownload,
         ) { v -> update { it.copy(compareSecondDownload = v) } }
         SwitchRow(
+            "Streaming analysé",
+            "En streaming, l'épisode est capturé en entier pendant l'écoute pour en sauter les pubs (Megaphone, Art19…).",
+            s.analyzeWhileStreaming,
+        ) { v -> update { it.copy(analyzeWhileStreaming = v) } }
+        SwitchRow(
             "Autoriser en données mobiles",
             "Second téléchargement et analyse à l'abonnement aussi en 4G/5G.",
             s.compareOnMobileData,

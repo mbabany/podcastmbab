@@ -36,11 +36,15 @@ Toutes les insertions observées conservent les trames MP3 de l'émission **à l
 - Ensuite, un seul téléchargement suffit : chaque épisode téléchargé est comparé à la bibliothèque, et les correspondances `ad` deviennent des segments `fingerprint`.
 - Limite : fichiers réencodés d'un seul tenant (Audiomeans, radios), où les blocs ne sont pas identiques à l'octet. Il faudra une empreinte audio robuste (spectrale, tolérante), à faire avec la spec 10.
 
-## Streaming
-- **Simplecast** : la version sans pubs est aussi celle qui est streamée (URL nettoyée).
-- **Chapitres « pub » et pubs marquées à la main** : appliqués en streaming.
-- **Comparaison et bibliothèque** (`dai`, `fingerprint`) : appliquées **seulement au fichier téléchargé**. En streaming, l'hébergeur assemble une version différente à chaque requête, donc les positions ne correspondent pas.
-- Évolution prévue (v0.6) : streaming par téléchargement progressif en cache, ce qui permet d'analyser exactement les octets joués : bibliothèque en direct, plus comparaison avec une seconde version en arrière-plan pour les coupures du milieu.
+## Streaming analysé (v0.6)
+- **Principe** : à la lecture d'un épisode non téléchargé, l'app fait **une seule requête** vers l'hébergeur, ce qui fige une version assemblée, et télécharge cette version en entier en arrière-plan (`filesDir/stream/`). Le lecteur lit ce même fichier pendant qu'il arrive (`CaptureDataSource`, URI `pmcache://<id>`) : les octets analysés sont exactement ceux qu'on entend.
+- **Dès ~3 Mo reçus** (~3 min d'audio, quelques secondes en pratique) : la bibliothèque est appliquée au début du fichier, ce qui couvre le pré-roll.
+- **Capture complète** : analyse complète (comparaison avec une seconde version, si autorisée sur le réseau actuel, et blocs communs). Les coupures du milieu sont connues bien avant d'être atteintes.
+- **Simplecast** : la version capturée est déjà sans pubs (URL nettoyée).
+- **Données** : pas de double téléchargement pour l'écoute. L'épisode entier est toutefois téléchargé même si on n'en écoute qu'une partie. Réglage « Streaming analysé » (activé par défaut) pour revenir au streaming classique.
+- **Démarrage paresseux** : la capture ne commence qu'à l'ouverture par le lecteur (pas pour toute la file d'attente).
+- **Réutilisation** : une capture complète est relue directement à la reprise de l'écoute. « Télécharger » adopte la capture sans nouveau transfert. Au-delà de 5 captures, les plus anciennes vont dans la corbeille d'analyse (ou sont supprimées).
+- **Streaming classique** (réglage désactivé) : chapitres « pub » et pubs manuelles seulement. Les segments `dai` / `fingerprint` ne s'appliquent pas, car la version change à chaque requête.
 
 ## Étape 4 — Moteur de saut de segments (v0.5)
 - `ad_segment(id, episodeId, startMs, endMs, source = chapter|manual|dai|fingerprint|transcript|model, confidence, enabled)`.
@@ -73,4 +77,6 @@ Toutes les insertions observées conservent les trames MP3 de l'émission **à l
 - **AC9** Un bloc commun de moins de 30 s est classé générique et n'est pas sauté ; un bloc de 30 s ou plus est sauté automatiquement et peut être gardé.
 - **AC10** Supprimer un téléchargement le place en corbeille d'analyse (2 au plus par podcast) ; « Vider » le supprime définitivement.
 - **AC11** À l'abonnement, l'analyse est proposée une fois ; si elle est acceptée, les blocs communs aux 3 derniers épisodes sont dans la bibliothèque.
-- **AC12** Les segments `dai` / `fingerprint` ne s'appliquent pas en streaming ; les chapitres et les pubs manuelles si.
+- **AC12** En streaming analysé, le lecteur lit la capture pendant son téléchargement (y compris après un seek) et les segments `dai` / `fingerprint` s'appliquent. En streaming classique, seuls chapitres et pubs manuelles s'appliquent.
+- **AC13** Une bibliothèque contenant le pré-roll le fait sauter en streaming analysé dès les premières secondes.
+- **AC14** « Télécharger » un épisode entièrement capturé ne refait aucun transfert.

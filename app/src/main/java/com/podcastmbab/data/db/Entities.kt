@@ -76,6 +76,12 @@ data class EpisodeEntity(
     /** État de l'analyse des pubs de cet épisode. */
     @androidx.room.ColumnInfo(defaultValue = "'NONE'")
     val adAnalysis: AdAnalysisState = AdAnalysisState.NONE,
+    /** Streaming analysé (spec 09) : fichier capturé pendant l'écoute = exactement les octets joués. */
+    val streamPath: String? = null,
+    @androidx.room.ColumnInfo(defaultValue = "0")
+    val streamComplete: Boolean = false,
+    @androidx.room.ColumnInfo(defaultValue = "0")
+    val streamAt: Long = 0,
 ) {
     val isStarted: Boolean get() = positionMs > 0 && !completed
 }
