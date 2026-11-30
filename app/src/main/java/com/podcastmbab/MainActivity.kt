@@ -8,6 +8,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import com.podcastmbab.ui.PodcastMbabRoot
+import kotlinx.coroutines.launch
 import com.podcastmbab.ui.theme.PodcastMbabTheme
 
 class MainActivity : ComponentActivity() {
@@ -23,6 +24,15 @@ class MainActivity : ComponentActivity() {
             PodcastMbabTheme {
                 PodcastMbabRoot(container)
             }
+        }
+    }
+
+    /** App visible : Android accepte le service d'analyse au premier plan, qui continuera hors de l'app. */
+    override fun onStart() {
+        super.onStart()
+        val container = (application as PodcastMbabApp).container
+        container.appScope.launch {
+            if (container.analysisQueue.hasPending()) container.downloads.kickAnalysisQueue()
         }
     }
 }

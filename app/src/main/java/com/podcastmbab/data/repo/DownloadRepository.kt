@@ -156,10 +156,18 @@ class DownloadRepository(
         kickAnalysisQueue()
     }
 
-    /** Démarre (ou prolonge) la file d'analyse. */
+    /**
+     * Démarre la file d'analyse : service au premier plan si Android l'accepte (app ouverte, ou exemptée de
+     * l'optimisation batterie), sinon tâche ordinaire (ralentie ou mise en pause hors de l'app).
+     */
     fun kickAnalysisQueue() {
+        if (!AnalysisService.start(context)) enqueueQueueWorker()
+    }
+
+    fun enqueueQueueWorker(noService: Boolean = true) {
         val req = OneTimeWorkRequestBuilder<AnalysisQueueWorker>()
             .addTag(QUEUE_TAG)
+            .setInputData(workDataOf(AnalysisQueueWorker.KEY_NO_SERVICE to noService))
             .setConstraints(Constraints.Builder().setRequiresStorageNotLow(true).build())
             .build()
         wm.enqueueUniqueWork(QUEUE_NAME, ExistingWorkPolicy.APPEND_OR_REPLACE, req)

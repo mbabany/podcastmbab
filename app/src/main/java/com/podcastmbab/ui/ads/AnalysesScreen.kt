@@ -107,6 +107,13 @@ fun AnalysesScreen(container: AppContainer, onOpenEpisode: (Long) -> Unit, onOpe
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var confirmCancelAll by remember { mutableStateOf(false) }
 
+    val runner by container.analysisQueue.runner.collectAsStateWithLifecycle()
+    var batteryExempt by remember { mutableStateOf(com.podcastmbab.data.repo.isBatteryExempt(ctx)) }
+    androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
+        batteryExempt = com.podcastmbab.data.repo.isBatteryExempt(ctx)
+        onPauseOrDispose { }
+    }
+
     val activeCaptures = captures.filter { !it.value.done && it.value.error == null }
     val activeBoots = bootstraps.filter { it.state == WorkInfo.State.RUNNING || it.state == WorkInfo.State.ENQUEUED }
 
@@ -127,6 +134,33 @@ fun AnalysesScreen(container: AppContainer, onOpenEpisode: (Long) -> Unit, onOpe
                 Box(Modifier.weight(1f)) { Header("En cours") }
                 if (running.isNotEmpty() || activeBoots.isNotEmpty()) TextButton(onClick = { confirmCancelAll = true }) { Text("Tout annuler") }
             }
+        }
+        // Spec 09 AC20 : analyse au premier plan, sinon ralentie / en pause hors de l'app
+        if (!batteryExempt) item {
+            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+                Column(Modifier.padding(12.dp)) {
+                    Text("Analyse en arrière-plan", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                    Text(
+                        "Hors de l'app, Android ralentit ou met en pause l'analyse si elle n'a pas démarré pendant que l'app était ouverte. " +
+                            "Autorisez l'app à ignorer l'optimisation de batterie pour qu'elle continue toujours. " +
+                            "Sur HONOR, aussi : Paramètres › Batterie › Lancement d'applications › podcastmbab › Gérer manuellement, tout activer.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    TextButton(onClick = {
+                        runCatching {
+                            ctx.startActivity(
+                                android.content.Intent(
+                                    android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                    android.net.Uri.parse("package:${ctx.packageName}"),
+                                )
+                            )
+                        }
+                    }) { Text("Autoriser") }
+                }
+            }
+        }
+        if (runner == "worker") item {
+            Muted("Analyse en tâche ordinaire : ouvrez l'app pour la passer au premier plan (plus rapide, continue hors de l'app).")
         }
         if (running.isEmpty() && activeCaptures.isEmpty() && activeBoots.isEmpty()) item {
             Muted("Aucune analyse en cours.")

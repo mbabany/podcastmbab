@@ -186,44 +186,22 @@ class AdAnalysisWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker
 class AnalysisQueueWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
     override suspend fun doWork(): Result {
         val c = (applicationContext as PodcastMbabApp).container
-        val dao = c.db.episodeDao()
-        runCatching { setForeground(analysisForeground(applicationContext, "Analyse des pubs…")) }
-        val tried = HashSet<Long>()
-        var waitFor: androidx.work.NetworkType? = null
-        while (!isStopped) {
-            val next = dao.getAnalysesInProgress()
-                .filter { it.adAnalysis == com.podcastmbab.data.db.AdAnalysisState.PENDING && it.id !in tried }
-                .maxByOrNull { it.pubDate } ?: break
-            tried += next.id
-            val s = c.settings.current()
-            val compare = s.compareSecondDownload && c.downloads.wantsCompare(next.id)
-            if (compare) {
-                val net = networkNow(applicationContext)
-                val needed = if (s.compareOnMobileData) androidx.work.NetworkType.CONNECTED else androidx.work.NetworkType.UNMETERED
-                val ok = when (needed) {
-                    androidx.work.NetworkType.CONNECTED -> net.online
-                    else -> net.unmetered
-                }
-                if (!ok) { waitFor = needed; continue }
-            }
-            try {
-                c.ads.analyze(next.id, allowCompare = compare) { c.player.state.value.episodeId }
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                if (isStopped) throw e // arrêt de la file ; sinon annulation de cet épisode seulement
-            } catch (e: Exception) {
-                // L'échec est noté sur l'épisode (FAILED) ; on passe au suivant.
-            }
-            if (dao.get(next.id)?.adAnalysis == com.podcastmbab.data.db.AdAnalysisState.PENDING) {
-                dao.setAdAnalysis(next.id, com.podcastmbab.data.db.AdAnalysisState.FAILED) // rien à analyser (fichier absent)
-            }
+        // Exemptée d'optimisation batterie, l'app peut lancer le service au premier plan même hors de l'app.
+        if (!inputData.getBoolean(KEY_NO_SERVICE, false) && isBatteryExempt(applicationContext) && AnalysisService.start(applicationContext)) {
+            return Result.success()
         }
+        val wait = c.analysisQueue.drain("worker") { isStopped }
         if (isStopped) return Result.retry()
-        waitFor?.let { c.downloads.kickAnalysisQueueWhen(it) }
+        wait?.let { c.downloads.kickAnalysisQueueWhen(it) }
         return Result.success()
     }
 
-    override suspend fun getForegroundInfo(): ForegroundInfo = analysisForeground(applicationContext, "Analyse des pubs…")
+    companion object { const val KEY_NO_SERVICE = "noService" }
 }
+
+/** L'app est-elle exemptée de l'optimisation de batterie (analyse possible en arrière-plan) ? */
+fun isBatteryExempt(ctx: Context): Boolean =
+    ctx.getSystemService(android.os.PowerManager::class.java)?.isIgnoringBatteryOptimizations(ctx.packageName) == true
 
 data class NetworkNow(val online: Boolean, val unmetered: Boolean)
 

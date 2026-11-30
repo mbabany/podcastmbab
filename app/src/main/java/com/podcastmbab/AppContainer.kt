@@ -22,6 +22,7 @@ class AppContainer(context: Context) {
     val chapters = ChapterRepository(db, settings)
     val backup = com.podcastmbab.data.repo.BackupRepository(db, settings, podcasts)
     val ads = com.podcastmbab.ads.AdAnalyzer(context, db, settings)
+    val analysisQueue = com.podcastmbab.data.repo.AnalysisQueue(context)
     /** Spec 09 — streaming analysé : capture de la version jouée, analysée pendant l'écoute. */
     val streams = com.podcastmbab.player.StreamCaptures(context, db, settings).apply {
         onProgress = { id, file, complete ->
