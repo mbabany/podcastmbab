@@ -8,6 +8,14 @@ plugins {
 
 android {
     namespace = "com.podcastmbab"
+
+    // Nom de l'APK avec la version : podcastmbab-0.7.4.apk
+    applicationVariants.all {
+        val v = versionName
+        outputs.all {
+            (this as com.android.build.gradle.internal.api.BaseVariantOutputImpl).outputFileName = "podcastmbab-$v.apk"
+        }
+    }
     compileSdk = 35
 
     defaultConfig {
