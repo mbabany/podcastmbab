@@ -13,9 +13,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.foundation.layout.size
+import com.podcastmbab.data.db.DownloadState
+import com.podcastmbab.data.db.EpisodeEntity
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -64,6 +70,9 @@ fun PodcastScreen(
     var refreshing by remember { mutableStateOf(false) }
     var confirmUnsub by remember { mutableStateOf(false) }
     var expanded by remember { mutableStateOf(false) }
+    var onlyDownloaded by rememberSaveable(podcastId) { mutableStateOf(false) }
+    var onlyUnplayed by rememberSaveable(podcastId) { mutableStateOf(false) }
+    val shown = remember(episodes, onlyDownloaded, onlyUnplayed) { filterEpisodes(episodes, onlyDownloaded, onlyUnplayed) }
     val p = podcast
 
     // Spec 03 AC7 : ouvrir le podcast efface sa pastille ; les épisodes restent marqués « Nouveau » pendant cette visite.
@@ -110,7 +119,23 @@ fun PodcastScreen(
                     }
                     HorizontalDivider()
                 }
-                items(episodes, key = { it.id }) { e ->
+                // Spec 03 AC9 : filtres combinables
+                item {
+                    Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                        FilterToggle("Téléchargés", onlyDownloaded) { onlyDownloaded = it }
+                        Spacer(Modifier.width(8.dp))
+                        FilterToggle("Non lus", onlyUnplayed) { onlyUnplayed = it }
+                    }
+                }
+                if (shown.isEmpty() && episodes.isNotEmpty()) item {
+                    Text(
+                        "Aucun épisode ne correspond aux filtres",
+                        modifier = Modifier.padding(16.dp),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                items(shown, key = { it.id }) { e ->
                     EpisodeRow(
                         container, e, null, showNew = e.id in newIdsThisVisit,
                         isCurrent = playerState.episodeId == e.id, isPlaying = playerState.isPlaying,
@@ -134,6 +159,21 @@ fun PodcastScreen(
         dismissButton = { TextButton(onClick = { confirmUnsub = false }) { Text("Annuler") } },
     )
 }
+
+@Composable
+private fun FilterToggle(label: String, selected: Boolean, onChange: (Boolean) -> Unit) {
+    FilterChip(
+        selected = selected,
+        onClick = { onChange(!selected) },
+        label = { Text(label) },
+        leadingIcon = if (selected) { { Icon(Icons.Filled.Check, null, Modifier.size(18.dp)) } } else null,
+    )
+}
+
+/** Spec 03 AC9 — « Téléchargés » : fichier présent ; « Non lus » : pas terminé (un épisode commencé reste). */
+fun filterEpisodes(list: List<EpisodeEntity>, onlyDownloaded: Boolean, onlyUnplayed: Boolean): List<EpisodeEntity> =
+    if (!onlyDownloaded && !onlyUnplayed) list
+    else list.filter { (!onlyDownloaded || it.downloadState == DownloadState.DONE) && (!onlyUnplayed || !it.completed) }
 
 /** Spec 07 — surcharges par podcast (null = réglage global). */
 @OptIn(ExperimentalMaterial3Api::class)

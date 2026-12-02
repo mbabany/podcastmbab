@@ -48,3 +48,4 @@ Bibliothèque                 Podcast
 - **AC6** Juste après l'abonnement, aucun épisode n'est « Nouveau » et aucune pastille n'apparaît.
 - **AC8** L'onglet Nouveautés est vide juste après un abonnement ; « Tout effacer » le vide ; « Retirer des nouveautés » retire un seul épisode.
 - **AC7** Un rafraîchissement qui trouve N épisodes inédits affiche une pastille « N » sur le podcast ; elle disparaît dès qu'on ouvre le podcast.
+- **AC9** La page d'un podcast propose deux filtres combinables : « Téléchargés » (fichier présent) et « Non lus » (épisodes non terminés, les épisodes commencés restent).
