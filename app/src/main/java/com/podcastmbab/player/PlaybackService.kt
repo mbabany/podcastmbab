@@ -79,6 +79,8 @@ class PlaybackService : MediaSessionService() {
     private var ownSeekTarget: Long? = null
     /** Départ explicite (timestamp, « Écouter » une pub) : la pub qui le contient n'est pas sautée. */
     private var explicitStartMs: Long? = null
+    /** Spec 05 AC9 — échecs de lecture successifs par épisode (remis à zéro dès que la lecture est prête). */
+    private val failures = HashMap<String, Int>()
 
     override fun onCreate() {
         super.onCreate()
@@ -427,6 +429,7 @@ class PlaybackService : MediaSessionService() {
         }
 
         override fun onPlaybackStateChanged(state: Int) {
+            if (state == Player.STATE_READY) exo.currentMediaItem?.mediaId?.let { failures.remove(it) }
             val ep = currentEpisode ?: return
             when (state) {
                 Player.STATE_READY -> {
@@ -458,8 +461,38 @@ class PlaybackService : MediaSessionService() {
         override fun onAudioSessionIdChanged(audioSessionId: Int) = effects.attach(audioSessionId)
 
         override fun onPlayerError(error: PlaybackException) {
-            container.playback.emit(PlayerEvent.Error(error.localizedMessage ?: "Erreur de lecture"))
+            val item = exo.currentMediaItem
+            val mediaId = item?.mediaId
+            val attempt = mediaId?.let { failures[it] ?: 0 } ?: Int.MAX_VALUE
+            val isCapture = item?.localConfiguration?.uri?.scheme == StreamCaptures.SCHEME
+            val sourceError = error.errorCode in 2000..2999
+            when (PlaybackRetry.next(attempt, sourceError, isCapture)) {
+                PlaybackRetry.Action.RETRY -> {
+                    failures[mediaId!!] = attempt + 1
+                    // La capture en erreur est relancée par StreamCaptures.ensure() à la réouverture.
+                    scope.launch { delay(RETRY_DELAY_MS); exo.prepare(); exo.play() }
+                }
+                PlaybackRetry.Action.DIRECT -> {
+                    failures[mediaId!!] = attempt + 1
+                    scope.launch { playDirect(item, mediaId) }
+                }
+                PlaybackRetry.Action.SHOW ->
+                    container.playback.emit(PlayerEvent.Error(PlaybackRetry.message(error.cause?.message, error.errorCodeName)))
+            }
         }
+    }
+
+    /** Repli : streaming direct de l'URL de l'épisode (sans capture, donc sans analyse pendant l'écoute). */
+    private suspend fun playDirect(item: MediaItem, mediaId: String) {
+        val ep = mediaId.toLongOrNull()?.let { episodeDao.get(it) } ?: return
+        val pos = exo.currentPosition
+        val direct = item.buildUpon().setUri(Uri.parse(container.settings.current().audioUrl(ep.audioUrl))).build()
+        resolvedStartFor = mediaId // pas de recalcul de reprise : on garde la position actuelle
+        exo.replaceMediaItem(exo.currentMediaItemIndex, direct)
+        exo.seekTo(pos)
+        exo.prepare()
+        exo.play()
+        container.playback.emit(PlayerEvent.Error("Lecture directe (capture impossible)"))
     }
 
     private inner class SessionCallback : MediaSession.Callback {
@@ -555,6 +588,7 @@ class PlaybackService : MediaSessionService() {
         val CMD_SKIP_BACK = SessionCommand("com.podcastmbab.SKIP_BACK", Bundle.EMPTY)
         val CMD_SKIP_FORWARD = SessionCommand("com.podcastmbab.SKIP_FORWARD", Bundle.EMPTY)
         const val TICK_MS = 250L
+        const val RETRY_DELAY_MS = 1_000L
         const val SAVE_EVERY_MS = 5_000L
     }
 }

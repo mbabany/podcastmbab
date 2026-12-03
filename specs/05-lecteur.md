@@ -46,3 +46,4 @@ Lecture fiable en arrière-plan, reprise exacte, contrôles rapides, vitesse et 
 - **AC6** La lecture continue écran éteint ; contrôles disponibles dans la notification et sur l'écran de verrouillage.
 - **AC7** Débrancher le casque met en pause.
 - **AC8** Le mini-lecteur Android (notification / écran de verrouillage) affiche reculer de Y s, lecture/pause et avancer de X s, et ces boutons déplacent la lecture de Y / X secondes.
+- **AC9** Une erreur réseau au lancement est retentée une fois automatiquement, sans message ; si la capture du streaming échoue encore, l'épisode est lu directement depuis son URL. Sinon le message indique la cause (ex. « HTTP 403 »).
